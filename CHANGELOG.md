@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.1
 
 **Levels**
 - `V` (or Levels in a look's caption) opens levels for the look in the large
@@ -32,6 +32,15 @@
 - The crop tool starts at the photo's original aspect ratio.
 - Buttons show their keys, a reminder of the main keys sits under the photos
   until your first pick, and `?` is now a grouped sheet of every key.
+
+**Fixes**
+- Photos with a greyscale image embedded (an iPhone's HDR gain map) showed in
+  black and white: the preview is now always a colour image, or the photo
+  itself.
+- In Safari and the Mac app, pictures are drawn the moment they're shown,
+  never blank for an instant.
+- In the large view by touch, a tap goes back to the looks, a double tap
+  zooms, and there's a ×.
 
 ## 0.1.0
 
