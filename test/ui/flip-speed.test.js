@@ -118,9 +118,29 @@ async function openCard({ slow = false, settle = 0 } = {}) {
   // record every keydown's event duration (key event -> next paint)
   await page.addInitScript(() => {
     window.__keyDurations = [];
+    window.__keyEntries = [];
+    window.__frames = [];
     new PerformanceObserver((list) => {
-      for (const e of list.getEntries()) if (e.name === 'keydown') window.__keyDurations.push(e.duration);
+      for (const e of list.getEntries())
+        if (e.name === 'keydown') {
+          window.__keyDurations.push(e.duration);
+          window.__keyEntries.push({ start: e.startTime, duration: e.duration, procStart: e.processingStart, procEnd: e.processingEnd });
+        }
     }).observe({ type: 'event', durationThreshold: 0, buffered: true });
+    // long animation frames (Chromium): which scripts held the main thread
+    try {
+      new PerformanceObserver((list) => {
+        for (const f of list.getEntries())
+          window.__frames.push({
+            start: f.startTime,
+            duration: f.duration,
+            blocking: f.blockingDuration,
+            render: f.renderStart,
+            layout: f.styleAndLayoutStart,
+            scripts: f.scripts.map((s) => ({ start: s.startTime, duration: s.duration, invoker: s.invoker, fn: s.sourceFunctionName, at: `${(s.sourceURL || '').split('/').pop()}:${s.sourceCharPosition}`, layout: s.forcedStyleAndLayoutDuration })),
+          });
+      }).observe({ type: 'long-animation-frame', buffered: true });
+    } catch {}
   });
   await page.goto(`${base}/?open=${encodeURIComponent(card)}`);
   await page.waitForSelector('#survey:not([hidden])');
@@ -128,7 +148,7 @@ async function openCard({ slow = false, settle = 0 } = {}) {
   await page.keyboard.press('Enter');
   await page.waitForSelector('#viewer:not([hidden])');
   if (settle) await page.waitForTimeout(settle);
-  await page.evaluate(() => (window.__keyDurations = []));
+  await page.evaluate(() => ((window.__keyDurations = []), (window.__keyEntries = []), (window.__frames = [])));
   return { page, errors };
 }
 
@@ -162,7 +182,8 @@ async function flip(page, { presses, gapMs, large = false, keys = ['ArrowRight']
   }
   await page.waitForTimeout(300); // let the last event entries arrive
   const durations = await page.evaluate(() => window.__keyDurations.slice());
-  return { screens, durations };
+  const detail = await page.evaluate(() => ({ keys: window.__keyEntries.slice(), frames: window.__frames.slice() }));
+  return { screens, durations, detail };
 }
 
 function report(name, durations) {
@@ -171,8 +192,24 @@ function report(name, durations) {
   console.log(`  ${name}: ${durations.length} presses took ≥16 ms · median of those ${pct(0.5) ?? '-'} ms · p95 ${pct(0.95) ?? '-'} ms · max ${sorted.at(-1) ?? '-'} ms (budget ${BUDGET_MS} ms)`);
 }
 
-function assertFast(name, { screens, durations }) {
+// For each slow press: where the time went (waiting for the main thread, the
+// key handler, or painting) and the scripts in the frames that overlapped it.
+function explain(name, detail) {
+  if (!detail) return;
+  const r = (x) => Math.round(x);
+  for (const k of detail.keys.filter((k) => k.duration > BUDGET_MS)) {
+    const end = k.start + k.duration;
+    console.log(`  ${name} slow press: ${r(k.duration)} ms = wait ${r(k.procStart - k.start)} + handler ${r(k.procEnd - k.procStart)} + to paint ${r(end - k.procEnd)}`);
+    for (const f of detail.frames.filter((f) => f.start < end && f.start + f.duration > k.start - 100)) {
+      console.log(`    frame @${r(f.start - k.start)} ms: ${r(f.duration)} ms, blocking ${r(f.blocking)}, render @${r(f.render - f.start)}, layout @${r(f.layout - f.start)}`);
+      for (const s of f.scripts) console.log(`      ${r(s.duration)} ms @${r(s.start - k.start)}: ${s.invoker} ${s.fn || ''} ${s.at} (forced layout ${r(s.layout)})`);
+    }
+  }
+}
+
+function assertFast(name, { screens, durations, detail }) {
   report(name, durations);
+  explain(name, detail);
   // (browsers only report events of 16 ms or more; unreported presses were faster)
   const slow = durations.filter((d) => d > BUDGET_MS);
   assert.deepEqual(slow, [], `${name}: keypresses slower than ${BUDGET_MS} ms to next paint`);
@@ -208,7 +245,7 @@ test('large view (space): arrow presses paint within 50 ms, warm card', async ()
   const { page, errors } = await openCard({ settle: 2500 });
   await page.keyboard.press(' ');
   await page.waitForTimeout(800);
-  await page.evaluate(() => (window.__keyDurations = []));
+  await page.evaluate(() => ((window.__keyDurations = []), (window.__keyEntries = []), (window.__frames = [])));
   const r = await flip(page, { presses: 25, gapMs: 120, large: true });
   assertFast('large view, warm', r);
   assert.ok(r.screens.every((s) => s.filled), 'the large view was empty after a press');
@@ -220,7 +257,7 @@ test('large view (space): arrow presses paint within 50 ms, cold slow card, quic
   const { page, errors } = await openCard({ slow: true });
   await page.keyboard.press(' ');
   await page.waitForTimeout(300);
-  await page.evaluate(() => (window.__keyDurations = []));
+  await page.evaluate(() => ((window.__keyDurations = []), (window.__keyEntries = []), (window.__frames = [])));
   const r = await flip(page, { presses: 30, gapMs: 30, large: true });
   assertFast('large view, cold + slow card', r);
   assert.deepEqual(errors, []);
@@ -235,7 +272,7 @@ test('cropped sets: arrow presses paint within 50 ms', async () => {
     render();
   });
   await page.waitForTimeout(3000);
-  await page.evaluate(() => (window.__keyDurations = []));
+  await page.evaluate(() => ((window.__keyDurations = []), (window.__keyEntries = []), (window.__frames = [])));
   const r = await flip(page, { presses: 25, gapMs: 120 });
   assertFast('cropped', r);
   assert.ok(r.screens.every((s) => s.filled), 'some frame was empty after a press');
@@ -256,14 +293,14 @@ test('levels: arrow presses paint within 50 ms, 3-up and large view', async () =
     render();
   });
   await page.waitForTimeout(3000);
-  await page.evaluate(() => (window.__keyDurations = []));
+  await page.evaluate(() => ((window.__keyDurations = []), (window.__keyEntries = []), (window.__frames = [])));
   const r = await flip(page, { presses: 25, gapMs: 120 });
   assertFast('levels', r);
   assert.ok(r.screens.every((s) => s.filled), 'some frame was empty after a press');
   assert.ok(await page.evaluate(() => [...document.querySelectorAll('#stage .frame > *')].every((n) => n.dataset.baked || /url\("?#lv-/.test(n.style.filter))), 'levels shown (baked into the copy, or as a filter)');
   await page.keyboard.press(' ');
   await page.waitForTimeout(800);
-  await page.evaluate(() => (window.__keyDurations = []));
+  await page.evaluate(() => ((window.__keyDurations = []), (window.__keyEntries = []), (window.__frames = [])));
   const rl = await flip(page, { presses: 20, gapMs: 120, large: true });
   assertFast('levels, large view', rl);
   assert.deepEqual(errors, []);
@@ -285,7 +322,7 @@ test('every flip key moves a set, within 50 ms', async () => {
       assert.equal(await pos(), before + d, `${key} ${large ? 'in the large view ' : ''}should move ${d}`);
     }
   }
-  await page.evaluate(() => (window.__keyDurations = []));
+  await page.evaluate(() => ((window.__keyDurations = []), (window.__keyEntries = []), (window.__frames = [])));
   const r = await flip(page, { presses: 24, gapMs: 120, large: true, keys: ['j', 'ArrowDown', 'k', 'j', 'ArrowUp', 'j'] });
   assertFast('j / k / ↑ / ↓', r);
   assert.deepEqual(errors, []);
