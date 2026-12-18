@@ -647,6 +647,7 @@ function pump() {
       .then((r) => (r.ok ? r.blob() : Promise.reject(new Error(r.status))))
       .then((blob) => {
         e.objectUrl = URL.createObjectURL(blob);
+        BLOB_OF.set(e.img, blob);
         e.img.src = e.objectUrl;
         return e.img.decode().catch(() => {});
       })
@@ -818,6 +819,38 @@ const DISP_MAX = 60;
 let dispQueue = [];
 let dispScheduled = false;
 
+/* Pictures at the size they're shown, decoded off the main thread. Drawing
+   an <img> into a canvas (or createImageBitmap of it) decodes the whole JPEG
+   on the main thread: tens of ms for a preview, a frame or more lost. From
+   its Blob, Chromium decodes and scales on a worker. (WebKit keeps the <img>
+   paths: see OFF_THREAD.) */
+const BLOB_OF = new WeakMap(); // <img> -> the Blob it was loaded from
+function scaledBitmap(img, w) {
+  const blob = OFF_THREAD && BLOB_OF.get(img);
+  const W = srcW(img);
+  const H = srcH(img);
+  if (!blob || !W || !H || !w) return Promise.resolve(null);
+  const rw = Math.max(1, Math.min(W, Math.ceil(w)));
+  const rh = Math.max(1, Math.round((rw * H) / W));
+  return createImageBitmap(blob, { imageOrientation: 'from-image', resizeWidth: rw, resizeHeight: rh, resizeQuality: 'high' }).catch(() => null);
+}
+// How wide the whole picture must be for `edit`'s crop to come out `cw` wide.
+const sourceWidth = (img, edit, cw) => (edit ? (cw / edit.crop.w) * coverScale(srcW(img), srcH(img), edit.angle) : cw);
+const idle = (f) => (window.requestIdleCallback ? requestIdleCallback(f, { timeout: 300 }) : setTimeout(f, 16));
+// Resolves once the frame now being made is on screen.
+const afterPaint = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+// Draw a canvas's pending work now (it would otherwise be done in the next
+// frame, perhaps one a key press is waiting for).
+function flushCanvas(c) {
+  c.getContext('2d').getImageData(0, 0, 1, 1);
+  return c;
+}
+// The width, in device pixels, of a photo of `set` in the 3-up.
+function copyWidth(set) {
+  const { imgMax, lookW, a } = layoutFor(set);
+  return Math.max(1, Math.round(Math.min(lookW, imgMax * a) * dpr()));
+}
+
 // The box a photo of `set` will occupy, without touching the DOM.
 function layoutFor(set) {
   const stage = $('#stage');
@@ -868,8 +901,9 @@ function scheduleDisplayCopy(delay = 0) {
 
 function makeDisplayCopy() {
   dispScheduled = false;
-  // never compete with flipping: wait for a quiet moment after the last key
-  if (S.flipping || performance.now() - (S.lastKeyAt || 0) < 300) return scheduleDisplayCopy(300);
+  // never compete with flipping: not while a key is held, and (where the
+  // drawing is done here) only in a quiet moment after the last key
+  if (S.flipping || (!OFF_THREAD && performance.now() - (S.lastKeyAt || 0) < 300)) return scheduleDisplayCopy(300);
   while (dispQueue.length) {
     const { id, set } = dispQueue.shift();
     const url = previewUrl(id);
@@ -882,6 +916,24 @@ function makeDisplayCopy() {
     const key = dispKey(set, id);
     const edit = cropOf(photo(id));
     const lv = levelsOf(photo(id));
+    if (OFF_THREAD) {
+      // decoded at display size on a worker; here, in an idle moment, only a
+      // copy into a canvas (plus crop and levels): a few ms, and never a decode
+      scaledBitmap(e.img, sourceWidth(e.img, edit, cw)).then((bmp) =>
+        idle(() => {
+          if (!bmp) return dispQueue.length && scheduleDisplayCopy();
+          const c = edit || lv ? bakeLevels(renderEdited(bmp, edit || IDENTITY, cw), lv) : drawCopy(bmp, cw, ch);
+          flushCanvas(c);
+          bmp.close();
+          if (lv) c.dataset.baked = '1';
+          c.className = 'ready';
+          DISP.set(url, { canvas: c, key });
+          while (DISP.size > DISP_MAX) DISP.delete(DISP.keys().next().value);
+          if (dispQueue.length) scheduleDisplayCopy();
+        })
+      );
+      return;
+    }
     if (edit || lv) {
       // cropped and/or levelled: drawn once, at display size, in this idle
       // moment, so the set shows without any filter at all
@@ -1057,6 +1109,9 @@ function levelsCss(p) {
 // (Chromium paints such an element at once anyway, and "sync" there makes the
 // paint wait for decoding instead: only WebKit gets it.)
 const SYNC_DECODE = /Apple/.test(navigator.vendor || '');
+// Display-size pictures decoded from the Blob on a worker (scaledBitmap):
+// Chromium and Firefox. Not WebKit, whose image paths stay as they were.
+const OFF_THREAD = !SYNC_DECODE && typeof createImageBitmap === 'function';
 function onScreen(node) {
   if (!node || !SYNC_DECODE) return node;
   if (node.tagName === 'IMG') node.decoding = 'sync';
@@ -1115,11 +1170,10 @@ function levelledSmall(src, p) {
   return c;
 }
 
-function levelledCopy(img, set, id) {
+// `src` is the preview, or a bitmap of it already near display size.
+function levelledCopy(src, set, id) {
   const url = previewUrl(id);
-  const { imgMax, lookW, a } = layoutFor(set);
-  const cw = Math.max(1, Math.round(Math.min(lookW, imgMax * a) * dpr()));
-  const c = bakeLevels(renderEdited(img, cropOf(photo(id)) || IDENTITY, cw), levelsOf(photo(id)));
+  const c = bakeLevels(renderEdited(src, cropOf(photo(id)) || IDENTITY, copyWidth(set)), levelsOf(photo(id)));
   c.className = 'ready';
   c.dataset.baked = '1';
   DISP.set(url, { canvas: c, key: dispKey(set, id) });
@@ -1127,9 +1181,30 @@ function levelledCopy(img, set, id) {
   return c;
 }
 
+// The sharp levelled copy, never inside the key press that asked for it:
+// from a bitmap decoded on a worker where there is one, otherwise drawn
+// right after the frame is on screen. Null if `still()` stops being true.
+async function levelledCopySoon(img, set, id, still) {
+  const bmp = await scaledBitmap(img, sourceWidth(img, cropOf(photo(id)), copyWidth(set)));
+  if (!bmp) await afterPaint();
+  // (a copy may have been made in idle time meanwhile)
+  const c = !still() ? null : displayCopy(previewUrl(id), set, id) || levelledCopy(bmp || img, set, id);
+  if (bmp) bmp.close(); // (bakeLevels has read it back, so it's drawn)
+  return c;
+}
+
 // The same, a slice at a time, for big pictures; null if no longer wanted.
+// (At screen size the picture is decoded on a worker first, or at least
+// after the frame: drawing it here would decode it in the key press's frame.)
 async function levelledLater(src, crop, lv, maxWidth, alive) {
-  const c = renderEdited(src, crop || IDENTITY, maxWidth);
+  const bmp = maxWidth ? await scaledBitmap(src, sourceWidth(src, crop, maxWidth)) : null;
+  if (maxWidth && !bmp) await afterPaint();
+  const c = alive() ? renderEdited(bmp || src, crop || IDENTITY, maxWidth) : null;
+  if (bmp) {
+    if (c) flushCanvas(c);
+    bmp.close();
+  }
+  if (!c) return null;
   const t = levelsLut(lv);
   const ctx = c.getContext('2d');
   const W = c.width;
@@ -1487,11 +1562,8 @@ function render() {
         // one right after this frame (not while a key is held down)
         const { a, imgMax } = layoutFor(set);
         node = sizeToFrame(levelledSmall(img, p), frame, a, imgMax);
-        setTimeout(() => {
-          if (token !== renderToken || S.flipping || S.solo) return;
-          const c = displayCopy(previewUrl(id), set, id) || levelledCopy(img, set, id);
-          frame.replaceChildren(showLevels(c, p));
-        }, 0);
+        const still = () => token === renderToken && !S.flipping && !S.solo;
+        if (still()) levelledCopySoon(img, set, id, still).then((c) => c && still() && frame.replaceChildren(showLevels(c, p)));
       }
       if (!node) node = edit ? cropView(img, p, edit, layoutFor(set).lookW, layoutFor(set).imgMax) : img;
       node.classList.add('ready');
