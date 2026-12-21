@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+**Fixes**
+- Photos recovered from a formatted card (by PhotoRec or a recovery app) are
+  stacked as looks of one shot again: the files lose the camera's names and
+  folders, so a bracket is now also known by its capture time, camera and
+  film simulations alone.
+- Flipping stays within its budget in Chrome on a busy computer: photos are
+  decoded at screen size off the main thread, never in the frame a key
+  press waits for.
+
 ## 0.1.1
 
 **Levels**

@@ -179,11 +179,15 @@
     return { root: L.root, total: times.length, groups: sorted, sinceLast, volume: null };
   }
 
-  // Brackets: consecutive frames sharing a capture time, each a different
-  // film simulation, at most three (library.rs `group`, line for line).
+  // Brackets: frames sharing a capture time, each a different film
+  // simulation, at most three: consecutive in one folder, or (names lost, as
+  // on a recovered card) by time, camera model and simulations, all known and
+  // all different (library.rs `group`, line for line).
   function group(photos) {
     const key = (p) => p.dateTime || '';
-    photos.sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : a.dir < b.dir ? -1 : a.dir > b.dir ? 1 : a.num - b.num));
+    const sub = (p) => p.subSec || '';
+    const cmp = (x, y) => (x < y ? -1 : x > y ? 1 : 0);
+    photos.sort((a, b) => cmp(key(a), key(b)) || cmp(sub(a), sub(b)) || cmp(a.dir, b.dir) || a.num - b.num);
     const groups = [];
     for (const p of photos) {
       const stamp = p.dateTime != null ? `${p.dateTime}.${p.subSec || ''}` : null;
@@ -198,9 +202,9 @@
           !p.video &&
           !first.video &&
           g.members.length < 3 &&
-          p.dir === first.dir &&
-          p.num === last.num + 1 &&
-          !g.members.some((m) => m.filmSim != null && m.filmSim === p.filmSim);
+          !g.members.some((m) => m.filmSim != null && m.filmSim === p.filmSim) &&
+          ((p.dir === first.dir && p.num === last.num + 1) ||
+            (p.model === first.model && p.filmSim != null && g.members.every((m) => m.filmSim != null)));
       }
       if (fits) g.members.push(p);
       else groups.push({ stamp, members: [p] });

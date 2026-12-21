@@ -39,6 +39,22 @@ let html = fs.readFileSync(r('web/index.html'), 'utf8');
 hash.update(html);
 const v = hash.digest('hex').slice(0, 10);
 
+// Which build this is, shown on the page: the version and the commit it was
+// built from (marked when built with uncommitted changes).
+const git = (args) => {
+  try {
+    return execSync(`git ${args}`, { cwd: root, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+  } catch {
+    return '';
+  }
+};
+const { version } = JSON.parse(fs.readFileSync(r('package.json'), 'utf8'));
+const commit = git('rev-parse HEAD') || process.env.GITHUB_SHA || '';
+const modified = commit && git('status --porcelain --untracked-files=no') !== '';
+const build =
+  `Brackit Lite ${version}` +
+  (commit ? ` · <a href="https://github.com/lawrenceleejr/Brackit/commit/${commit}">${commit.slice(0, 7)}</a>${modified ? ' (modified)' : ''}` : '');
+
 const swap = (a, b) => {
   if (!html.includes(a)) throw new Error(`build-lite: index.html no longer contains ${a}`);
   html = html.replace(a, b);
@@ -61,6 +77,9 @@ swap(
   ].join('\n  ')
 );
 swap('<body>', '<body class="lite">');
+// on the welcome screen and under the list of keys
+swap('<p class="build lite-only"></p>', `<p class="build lite-only">${build}</p>`);
+swap('<p class="build lite-only"></p>', `<p class="build lite-only">${build}</p>`);
 swap(
   '<script src="app.js"></script>\n  <script src="tools.js"></script>\n  <script src="library.js"></script>',
   [

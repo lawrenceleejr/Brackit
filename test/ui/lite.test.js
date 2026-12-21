@@ -111,6 +111,16 @@ async function makeCard() {
     const d = new Date(2026, 9, 3, 14, s, 0);
     for (let look = 0; look < 3; look++) write(d101, d, { look, sc: scenes[(s + 2) % 6] });
   }
+  // two looks of one shot as a recovery app gives them back from a formatted
+  // card: names by position on the card, not consecutive
+  const rec = path.join(card, 'Recovered');
+  fs.mkdirSync(rec, { recursive: true });
+  const rd = new Date(2026, 9, 4, 9, 30, 2);
+  for (const [name, look] of [['2026-10-04_f822132224.jpg', 0], ['2026-10-04_f822158336.jpg', 1]]) {
+    const f = path.join(rec, name);
+    fs.writeFileSync(f, buildJpeg({ dateTime: '2026:10:04 09:30:02', filmMode: sims[look] }, { image: b64(scenes[4].big), preview: b64(scenes[4].prev), thumb: b64(scenes[4].thumb) }));
+    fs.utimesSync(f, rd, rd);
+  }
 }
 
 test.before(async () => {
@@ -186,6 +196,9 @@ const setsOf = (lib) => lib.sets.map((s) => ({ kind: s.kind, dateTime: s.dateTim
 test('Lite reads the card exactly as the desktop app does', async () => {
   const { ctx, page, errors } = await openLite();
   assert.equal(await page.evaluate(() => document.body.classList.contains('lite')), true);
+  // which build this is: version and commit, at the foot of the first screen
+  const build = await page.evaluate(() => document.querySelector('#welcome > .build').textContent);
+  assert.match(build, /^Brackit Lite \d+\.\d+\.\d+ · [0-9a-f]{7}( \(modified\))?$/, build);
   await shot(page, 'lite-welcome');
   await pickCard(page);
 
@@ -200,6 +213,8 @@ test('Lite reads the card exactly as the desktop app does', async () => {
   const refLib = await desktop('POST', '/api/open', { path: card });
   const lib = await page.evaluate(() => S.lib);
   assert.deepEqual(setsOf(lib), setsOf(refLib), 'brackets');
+  const recovered = lib.sets.find((st) => lib.photos[st.photos[0]].name.includes('_f8221'));
+  assert.equal(recovered && recovered.photos.length, 2, 'recovered files: two looks of one shot');
   assert.deepEqual(byRel(lib), byRel(refLib), 'every photo field');
   assert.ok(Object.values(lib.photos).some((p) => p.filmSim === 'Acros'), 'monochrome sims read');
   assert.ok(Object.values(lib.photos).some((p) => p.rawName === 'DSCF0001.RAF'), 'RAW matched');

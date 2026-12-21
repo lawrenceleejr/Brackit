@@ -240,13 +240,20 @@ fn exif_date(ms: f64) -> String {
     }
 }
 
-/// Brackets: consecutive frames sharing a capture timestamp, each with a
-/// different film simulation. Everything else stands alone as a set of one.
+/// Brackets: frames sharing a capture timestamp, each with a different film
+/// simulation, as the camera wrote them (one folder, consecutive numbers) or,
+/// when names and folders are lost (files recovered from a formatted card),
+/// by the timestamp (to the hundredth where the camera wrote one), the camera
+/// model and their film simulations, all known and all different: a burst or
+/// an exposure bracket has one simulation, so it never passes for one.
+/// Everything else stands alone as a set of one.
 pub fn group(photos: &mut Vec<Photo>) -> Vec<Set> {
     photos.sort_by(|a, b| {
         let ka = a.date_time.clone().unwrap_or_default();
         let kb = b.date_time.clone().unwrap_or_default();
-        ka.cmp(&kb).then_with(|| a.dir.cmp(&b.dir)).then_with(|| a.num.cmp(&b.num))
+        let sa = a.sub_sec.clone().unwrap_or_default();
+        let sb = b.sub_sec.clone().unwrap_or_default();
+        ka.cmp(&kb).then_with(|| sa.cmp(&sb)).then_with(|| a.dir.cmp(&b.dir)).then_with(|| a.num.cmp(&b.num))
     });
     let mut groups: Vec<(Option<String>, Vec<usize>)> = Vec::new();
     for (i, p) in photos.iter().enumerate() {
@@ -260,9 +267,11 @@ pub fn group(photos: &mut Vec<Photo>) -> Vec<Set> {
                     && !p.video
                     && !first.video
                     && members.len() < 3
-                    && p.dir == first.dir
-                    && p.num == last.num + 1
                     && !members.iter().any(|&m| photos[m].film_sim.is_some() && photos[m].film_sim == p.film_sim)
+                    && ((p.dir == first.dir && p.num == last.num + 1)
+                        || (p.model == first.model
+                            && p.film_sim.is_some()
+                            && members.iter().all(|&m| photos[m].film_sim.is_some())))
             }
             None => false,
         };

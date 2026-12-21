@@ -328,3 +328,29 @@ test('every flip key moves a set, within 50 ms', async () => {
   assert.deepEqual(errors, []);
   await page.close();
 });
+
+// The 3-up can show a look by its cached preview element itself; the large
+// view shows that same element, which takes it out of the 3-up. Closing the
+// large view must give every look its picture back (it was left blank).
+test('closing the large view leaves every look with its picture', async () => {
+  const { page, errors } = await openCard({ settle: 1500 });
+  const shown = () => page.evaluate(() => [...document.querySelectorAll('#stage .frame')].map((f) => (f.firstElementChild ? f.firstElementChild.tagName : '')));
+  for (const pos of [0, 1, 2]) {
+    await page.evaluate(() => {
+      DISP.clear(); // no display-size copies, and none made meanwhile:
+      dispQueue = []; // the frames get the preview elements themselves
+      render();
+    });
+    await page.waitForTimeout(100);
+    assert.deepEqual(await shown(), ['IMG', 'IMG', 'IMG'], 'the looks shown by their preview elements');
+    await page.evaluate((pos) => openSolo(pos), pos);
+    await page.waitForSelector('#solo:not([hidden])');
+    await page.waitForTimeout(150);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#solo', { state: 'hidden' });
+    await page.waitForTimeout(150);
+    assert.ok((await shown()).every(Boolean), `after the large view of look ${pos + 1}: ${JSON.stringify(await shown())}`);
+  }
+  assert.deepEqual(errors, []);
+  await page.close();
+});

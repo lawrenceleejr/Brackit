@@ -118,6 +118,44 @@ test('groups brackets, labels film sims, keeps singles and videos apart', async 
   assert.ok(!Object.values(lib.photos).some((p) => p.name.endsWith('.RAF')));
 });
 
+// A formatted card read back by a recovery tool (PhotoRec): names and
+// folders are lost, so a bracket is known by its capture time, the camera
+// model and its film simulations alone.
+test('recovered files: brackets found without the camera names and folders', async () => {
+  const rec = path.join(tmp, 'recovered');
+  const put = (dir, name, meta) => {
+    fs.mkdirSync(path.join(rec, dir), { recursive: true });
+    fs.writeFileSync(path.join(rec, dir, name), buildJpeg({ dateTime: '2026:11:02 09:30:00', ...meta }));
+  };
+  // one bracket, scattered over two folders, numbered by position on the card
+  put('recup_dir.1', 'f0204816.jpg', { subSec: '42', filmMode: 0x600 });
+  put('recup_dir.2', 'f0081920.jpg', { subSec: '42', filmMode: 0x000 });
+  put('recup_dir.1', 'f0512000.jpg', { subSec: '42', filmMode: 0xb00 });
+  // the same second but another hundredth: another shot
+  put('recup_dir.1', 'f0600000.jpg', { subSec: '43', filmMode: 0x800 });
+  // same time, same simulation: not two looks of one shot (a burst)
+  put('recup_dir.2', 'f0700000.jpg', { subSec: '55', filmMode: 0x600 });
+  put('recup_dir.2', 'f0900000.jpg', { subSec: '55', filmMode: 0x600 });
+  // no hundredths written, names as a recovery app gives them: two looks
+  const later = { dateTime: '2026:11:02 09:31:00' };
+  put('recup_dir.1', '2026-11-02_f822132224.jpg', { ...later, filmMode: 0x600 });
+  put('recup_dir.1', '2026-11-02_f822158336.jpg', { ...later, filmMode: 0x800 });
+  // ...but another camera at the same moment is another photo
+  put('recup_dir.2', 'f0950000.jpg', { ...later, filmMode: 0xb00, model: 'X-T5' });
+  const r = await api('POST', '/api/open', { path: rec });
+  assert.equal(r.status, 200);
+  const sets = r.data.sets.map((s) => s.photos.map((id) => r.data.photos[id].name).sort());
+  assert.deepEqual(sets, [
+    ['f0081920.jpg', 'f0204816.jpg', 'f0512000.jpg'],
+    ['f0600000.jpg'],
+    ['f0700000.jpg'],
+    ['f0900000.jpg'],
+    ['2026-11-02_f822132224.jpg', '2026-11-02_f822158336.jpg'],
+    ['f0950000.jpg'],
+  ]);
+  await api('POST', '/api/open', { path: card }); // back to the card the other tests use
+});
+
 test('serves the embedded preview, with orientation grafted on', async () => {
   const r = await api('GET', `/api/img/${byName('DSCF0004.JPG').id}`);
   assert.equal(r.status, 200);
