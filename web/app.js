@@ -949,10 +949,12 @@ function scheduleDisplayCopy(delay = 0) {
 
 function makeDisplayCopy() {
   dispScheduled = false;
-  // never compete with flipping: not while keys come in a stream (held, or
-  // tapped fast), and where the drawing is done here, only in a quiet moment
-  const quiet = OFF_THREAD ? 100 : 300;
-  if (S.flipping || performance.now() - (S.lastKeyAt || 0) < quiet) return scheduleDisplayCopy(quiet);
+  // never compete with flipping: not while keys come in a burst (held, or
+  // tapped faster than one every 80 ms) until it has stopped. At a normal
+  // pace, right after each press (made on a worker: nothing waits for it);
+  // where the drawing is done here, only in a quiet moment.
+  const since = performance.now() - (S.lastKeyAt || 0);
+  if (S.flipping || (OFF_THREAD ? S.keyGap < 80 && since < 100 : since < 300)) return scheduleDisplayCopy(OFF_THREAD ? 100 : 300);
   while (dispQueue.length) {
     const { id, set } = dispQueue.shift();
     const url = previewUrl(id);
@@ -1715,7 +1717,9 @@ function go(delta) {
     // follow the pick in the new set, otherwise keep looking at the same slot
     S.solo.pos = selectedPos(set) ?? Math.min(S.solo.pos, set.photos.length - 1);
   }
-  S.lastKeyAt = performance.now();
+  const now = performance.now();
+  S.keyGap = now - (S.lastKeyAt || -1e9); // short: keys coming in a burst
+  S.lastKeyAt = now;
   // a single press renders right now (no waiting for the next frame); held-key
   // repeats are coalesced to one render per frame
   if (!S.flipping && !renderPending) render();
