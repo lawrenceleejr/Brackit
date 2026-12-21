@@ -196,6 +196,9 @@ const setsOf = (lib) => lib.sets.map((s) => ({ kind: s.kind, dateTime: s.dateTim
 test('Lite reads the card exactly as the desktop app does', async () => {
   const { ctx, page, errors } = await openLite();
   assert.equal(await page.evaluate(() => document.body.classList.contains('lite')), true);
+  // which build this is: version and commit, at the foot of the first screen
+  const build = await page.evaluate(() => document.querySelector('#welcome > .build').textContent);
+  assert.match(build, /^Brackit Lite \d+\.\d+\.\d+ · [0-9a-f]{7}( \(modified\))?$/, build);
   await shot(page, 'lite-welcome');
   await pickCard(page);
 
