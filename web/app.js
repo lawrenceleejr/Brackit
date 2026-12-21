@@ -2042,6 +2042,10 @@ function renderSolo() {
     frame.dataset.photo = id;
     frame.dataset.src = 'card';
     frame.dataset.level = level;
+    // The preview element may be the one on screen in the 3-up (not a copy,
+    // which could be decoded again): taking it empties that frame, so the
+    // 3-up is rebuilt when the large view closes.
+    if (node.closest && node.closest('#stage')) S.stageStale = true;
     if (level !== 'thumb') {
       node.style.width = '';
       node.style.height = '';
