@@ -949,9 +949,10 @@ function scheduleDisplayCopy(delay = 0) {
 
 function makeDisplayCopy() {
   dispScheduled = false;
-  // never compete with flipping: not while a key is held, and (where the
-  // drawing is done here) only in a quiet moment after the last key
-  if (S.flipping || (!OFF_THREAD && performance.now() - (S.lastKeyAt || 0) < 300)) return scheduleDisplayCopy(300);
+  // never compete with flipping: not while keys come in a stream (held, or
+  // tapped fast), and where the drawing is done here, only in a quiet moment
+  const quiet = OFF_THREAD ? 100 : 300;
+  if (S.flipping || performance.now() - (S.lastKeyAt || 0) < quiet) return scheduleDisplayCopy(quiet);
   while (dispQueue.length) {
     const { id, set } = dispQueue.shift();
     const url = previewUrl(id);
