@@ -819,20 +819,68 @@ const DISP_MAX = 60;
 let dispQueue = [];
 let dispScheduled = false;
 
-/* Pictures at the size they're shown, decoded off the main thread. Drawing
-   an <img> into a canvas (or createImageBitmap of it) decodes the whole JPEG
-   on the main thread: tens of ms for a preview, a frame or more lost. From
-   its Blob, Chromium decodes and scales on a worker. (WebKit keeps the <img>
-   paths: see OFF_THREAD.) */
+/* Pictures at the size they're shown, made off the main thread. Drawing an
+   <img> into a canvas (or createImageBitmap of it) decodes the whole JPEG on
+   the main thread: tens of ms for a preview, a frame or more lost. Even from
+   its Blob, Chromium decodes on a worker but resizes on the main thread
+   (~10 ms a preview, several times that on a slow machine). So a worker of
+   our own decodes the Blob and scales it, and hands back the finished bitmap
+   (transferred, not copied). (WebKit keeps the <img> paths: OFF_THREAD.) */
 const BLOB_OF = new WeakMap(); // <img> -> the Blob it was loaded from
+const SCALER = `self.onmessage = async (e) => {
+  const { n, blob, w, h } = e.data;
+  try {
+    const full = await createImageBitmap(blob, { imageOrientation: 'from-image' });
+    let out = full;
+    if (w < full.width) {
+      const c = new OffscreenCanvas(w, h);
+      const g = c.getContext('2d');
+      g.imageSmoothingQuality = 'high';
+      g.drawImage(full, 0, 0, w, h);
+      full.close();
+      out = c.transferToImageBitmap();
+    }
+    self.postMessage({ n, bmp: out }, [out]);
+  } catch (err) {
+    self.postMessage({ n, bmp: null, failed: String(err) });
+  }
+};`;
+let scaler = null;
+const scaling = new Map(); // request number -> resolve
+let scaleN = 0;
+function scalerGone() {
+  scaler = false;
+  OFF_THREAD = false; // from now on, the main-thread paths
+  for (const resolve of scaling.values()) resolve(null);
+  scaling.clear();
+}
 function scaledBitmap(img, w) {
   const blob = OFF_THREAD && BLOB_OF.get(img);
   const W = srcW(img);
   const H = srcH(img);
-  if (!blob || !W || !H || !w) return Promise.resolve(null);
+  if (!blob || !W || !H || !w || scaler === false) return Promise.resolve(null);
+  if (!scaler) {
+    try {
+      scaler = new Worker(URL.createObjectURL(new Blob([SCALER], { type: 'text/javascript' })));
+      scaler.onmessage = (e) => {
+        const resolve = scaling.get(e.data.n);
+        scaling.delete(e.data.n);
+        if (resolve) resolve(e.data.bmp);
+        if (e.data.failed && /OffscreenCanvas|not defined|not a function/.test(e.data.failed)) scalerGone();
+      };
+      scaler.onerror = scalerGone;
+    } catch {
+      scalerGone();
+      return Promise.resolve(null);
+    }
+  }
   const rw = Math.max(1, Math.min(W, Math.ceil(w)));
   const rh = Math.max(1, Math.round((rw * H) / W));
-  return createImageBitmap(blob, { imageOrientation: 'from-image', resizeWidth: rw, resizeHeight: rh, resizeQuality: 'high' }).catch(() => null);
+  return new Promise((resolve) => {
+    const n = ++scaleN;
+    scaling.set(n, resolve);
+    scaler.postMessage({ n, blob, w: rw, h: rh });
+  });
 }
 // How wide the whole picture must be for `edit`'s crop to come out `cw` wide.
 const sourceWidth = (img, edit, cw) => (edit ? (cw / edit.crop.w) * coverScale(srcW(img), srcH(img), edit.angle) : cw);
@@ -1109,9 +1157,10 @@ function levelsCss(p) {
 // (Chromium paints such an element at once anyway, and "sync" there makes the
 // paint wait for decoding instead: only WebKit gets it.)
 const SYNC_DECODE = /Apple/.test(navigator.vendor || '');
-// Display-size pictures decoded from the Blob on a worker (scaledBitmap):
+// Display-size pictures decoded and scaled on a worker (scaledBitmap):
 // Chromium and Firefox. Not WebKit, whose image paths stay as they were.
-const OFF_THREAD = !SYNC_DECODE && typeof createImageBitmap === 'function';
+// (false once the worker turns out not to work here)
+let OFF_THREAD = !SYNC_DECODE && typeof Worker === 'function' && typeof OffscreenCanvas === 'function';
 function onScreen(node) {
   if (!node || !SYNC_DECODE) return node;
   if (node.tagName === 'IMG') node.decoding = 'sync';
