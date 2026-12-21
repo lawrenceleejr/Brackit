@@ -121,7 +121,7 @@ test('groups brackets, labels film sims, keeps singles and videos apart', async 
 // A formatted card read back by a recovery tool (PhotoRec): names and
 // folders are lost, so a bracket is known by its capture time, the camera
 // model and its film simulations alone.
-test('recovered files: brackets found without the camera's names and folders', async () => {
+test('recovered files: brackets found without the camera names and folders', async () => {
   const rec = path.join(tmp, 'recovered');
   const put = (dir, name, meta) => {
     fs.mkdirSync(path.join(rec, dir), { recursive: true });
