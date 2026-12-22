@@ -596,7 +596,11 @@ body.touch .lv-h { top: 5px; width: 22px; height: 19px; margin-left: -11px; }
 .lv-nums #lv-b { transform: translateX(-20%); }
 .lv-nums #lv-w { transform: translateX(-80%); }
 .lv-nums .sel { color: var(--ink); }
-.lv-foot { display: flex; justify-content: space-between; gap: 10px; margin-top: 6px; font-size: 11px; }
+/* a line each, whatever they say: if the panel grew as the numbers did, the
+   points would move away from under the finger */
+.lv-foot { margin-top: 6px; font-size: 11px; line-height: 16px; }
+.lv-foot span { display: block; white-space: nowrap; overflow: hidden; min-height: 16px; }
+.lv-foot .lv-keys { margin-top: 6px; overflow: visible; }
 .lv-keys kbd { color: var(--tick); border-color: var(--hair); }
 .lv-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 .lv-actions .btn { padding: 5px 10px; }

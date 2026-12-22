@@ -109,6 +109,8 @@ test('the panel: drag and keys change the photo live; Done keeps, Cancel restore
   await page.waitForFunction(() => LV && LV.sample && LV.gl);
   assert.ok(await page.evaluate(() => $('#solo-frame').firstElementChild === LV.gl.canvas), 'the GPU preview is on screen');
 
+  const strip = async () => JSON.stringify(await page.locator('#levels-track').boundingBox());
+  const stripAt = await strip();
   // keys: Tab to white, then black; move them
   assert.equal(await page.evaluate(() => LV.sel), 'g');
   await page.keyboard.press('Tab');
@@ -119,6 +121,8 @@ test('the panel: drag and keys change the photo live; Done keeps, Cancel restore
   assert.deepEqual(await page.evaluate(() => [LV.b, LV.w, LV.g]), [40, 235, 1]);
   // the flip keys don't flip while Levels is open
   assert.equal(await page.evaluate(() => S.idx), 0);
+  await page.waitForFunction(() => /black.*white/.test($('#lv-clip').textContent)); // (its longest)
+  assert.equal(await strip(), stripAt, 'the points stay put while the numbers change');
   // drag the grey point left of middle: brighter (grey above 1)
   const track = await page.locator('#levels-track').boundingBox();
   const greyX = await page.evaluate(() => greyAt(LV) / 255);

@@ -14,6 +14,8 @@
   several requests came at once, one could be left waiting.
 - The first flips after opening a card are as quick as the rest: photos still
   loading at that moment never got their screen-size copies.
+- The Levels panel keeps its place: it moved a little when its numbers grew,
+  and the points with it.
 - Opening a look in the large view and closing it again could leave that
   look blank among the three.
 
