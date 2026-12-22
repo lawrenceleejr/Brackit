@@ -614,11 +614,61 @@ function evict() {
   }
 }
 
+/* Blob URLs, made in a worker. URL.createObjectURL waits for the browser's
+   main process (which is also busy with the downloads): usually nothing, but
+   on a loaded machine up to 100 ms, in the way of a key press. In a worker
+   only the worker waits. (WebKit, or no Worker: made right here.) */
+const URL_MAKER = `const mine = new Set();
+self.onmessage = ({ data }) => {
+  if (data.free) return mine.delete(data.free) && URL.revokeObjectURL(data.free);
+  const urls = data.blobs.map((b) => URL.createObjectURL(b));
+  urls.forEach((u) => mine.add(u));
+  self.postMessage({ n: data.n, urls });
+};`;
+let urlMaker = null;
+const urlJobs = new Map(); // request number -> { blobs, resolve }
+const workerUrls = new Set(); // (only the worker that made a URL can free it)
+let urlN = 0;
+function urlMakerGone() {
+  urlMaker = false;
+  for (const j of urlJobs.values()) j.resolve(j.blobs.map((b) => URL.createObjectURL(b)));
+  urlJobs.clear();
+}
+function blobUrls(blobs) {
+  if (urlMaker === null) {
+    if (SYNC_DECODE || typeof Worker !== 'function') urlMaker = false;
+    else
+      try {
+        urlMaker = new Worker(URL.createObjectURL(new Blob([URL_MAKER], { type: 'text/javascript' })));
+        urlMaker.onerror = urlMakerGone;
+        urlMaker.onmessage = (e) => {
+          const j = urlJobs.get(e.data.n);
+          urlJobs.delete(e.data.n);
+          e.data.urls.forEach((u) => workerUrls.add(u));
+          if (j) j.resolve(e.data.urls);
+        };
+      } catch {
+        urlMaker = false;
+      }
+  }
+  if (!urlMaker) return Promise.resolve(blobs.map((b) => URL.createObjectURL(b)));
+  return new Promise((resolve) => {
+    const n = ++urlN;
+    urlJobs.set(n, { blobs, resolve });
+    urlMaker.postMessage({ n, blobs });
+  });
+}
+function freeUrl(u) {
+  if (workerUrls.delete(u)) urlMaker && urlMaker.postMessage({ free: u });
+  else URL.revokeObjectURL(u);
+}
+
 function drop(e) {
+  e.dropped = true;
   if (e.ctrl && !e.done) e.ctrl.abort();
   const qi = queue.indexOf(e);
   if (qi >= 0) queue.splice(qi, 1);
-  if (e.objectUrl) setTimeout(() => URL.revokeObjectURL(e.objectUrl), 1000);
+  if (e.objectUrl) setTimeout(() => freeUrl(e.objectUrl), 1000);
 }
 
 const lanes = { thumb: 0, preview: 0 }; // background requests in flight
@@ -645,8 +695,13 @@ function pump() {
     inflight++;
     fetch(e.url, { signal: e.ctrl.signal })
       .then((r) => (r.ok ? r.blob() : Promise.reject(new Error(r.status))))
-      .then((blob) => {
-        e.objectUrl = URL.createObjectURL(blob);
+      .then(async (blob) => {
+        const [url] = await blobUrls([blob]);
+        if (e.dropped) {
+          freeUrl(url);
+          throw new DOMException('no longer wanted', 'AbortError');
+        }
+        e.objectUrl = url;
         BLOB_OF.set(e.img, blob);
         e.img.src = e.objectUrl;
         return e.img.decode().catch(() => {});
@@ -730,21 +785,21 @@ function pumpThumbs() {
     const gen = TH.gen;
     fetch(`/api/thumbs?ids=${batch.join(',')}`)
       .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(r.status))))
-      .then((ab) => {
+      .then(async (ab) => {
         if (gen !== TH.gen) return; // a different card/range was loaded meanwhile
         const bytes = new Uint8Array(ab);
         const nl = bytes.indexOf(10);
         const index = JSON.parse(new TextDecoder().decode(bytes.subarray(0, nl)));
         let off = nl + 1;
-        for (const [id, len] of index) {
-          TH.url.set(String(id), URL.createObjectURL(new Blob([bytes.subarray(off, off + len)], { type: 'image/jpeg' })));
-          off += len;
-        }
+        const blobs = index.map(([, len]) => new Blob([bytes.subarray(off, (off += len))], { type: 'image/jpeg' }));
+        const made = await blobUrls(blobs);
+        if (gen !== TH.gen) return made.forEach(freeUrl);
+        index.forEach(([id], i) => TH.url.set(String(id), made[i]));
         while (TH.url.size > TH_URL_MAX) {
           const [old, u] = TH.url.entries().next().value;
           TH.url.delete(old);
           TH.img.delete(old);
-          URL.revokeObjectURL(u);
+          freeUrl(u);
         }
       })
       .catch(() => {})
@@ -796,7 +851,7 @@ function thumbImage(id) {
 // Photo ids are per scan: forget every thumbnail when a new card/range loads.
 function resetThumbs() {
   TH.gen++;
-  for (const u of TH.url.values()) URL.revokeObjectURL(u);
+  for (const u of TH.url.values()) freeUrl(u);
   TH.loading.clear();
   TH.url.clear();
   TH.img.clear();
