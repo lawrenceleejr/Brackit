@@ -1,6 +1,7 @@
 //! Local HTTP server: serves the UI and a small JSON API. Shared by the app
 //! window (Tauri) and the terminal/browser mode (`brackit --serve`).
 
+use crate::cleanup;
 use crate::jpeg;
 use crate::library::{self, Library, Photo, Progress};
 use include_dir::{include_dir, Dir};
@@ -19,6 +20,8 @@ use tiny_http::{Header, Method, Request, Response, StatusCode};
 static WEB: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../web");
 
 const UNDO_MS: u64 = 10_000;
+/// cleaning up whole days: longer to change your mind
+const CLEANUP_UNDO_MS: u64 = 60_000;
 const TRASH: &str = ".brackit-trash";
 
 pub type Picker = Box<dyn Fn(&str, Option<&str>) -> Option<String> + Send + Sync>;
@@ -37,6 +40,38 @@ struct State {
     /// Library view: 0–5 stars and flags, keyed like picks (name:size:time)
     ratings: serde_json::Map<String, Value>,
     flagged: Vec<String>,
+    /// every folder exported to (or pointed at): where copies are looked for
+    dests: Vec<String>,
+    /// days marked done, or not done, by hand: "YYYY-MM-DD" -> { done, n }
+    /// (n: how many photos the day had; a day that has grown isn't done)
+    days: serde_json::Map<String, Value>,
+}
+
+impl State {
+    fn add_dest(&mut self, dest: &Path) {
+        let d = dest.to_string_lossy().to_string();
+        if !self.dests.contains(&d) {
+            self.dests.push(d);
+        }
+    }
+    fn copy_dirs(&self) -> Vec<PathBuf> {
+        let mut dirs: Vec<PathBuf> = self.dests.iter().chain(self.last_dest.iter()).map(PathBuf::from).collect();
+        dirs.sort();
+        dirs.dedup();
+        dirs
+    }
+    fn known(&self) -> cleanup::Known {
+        cleanup::Known {
+            exported: self.exported.iter().cloned().collect(),
+            imported: self.imported.iter().cloned().collect(),
+            picks: self.flags.iter().cloned().collect(),
+        }
+    }
+    /// Picks not exported yet, as "name:size".
+    fn waiting(&self) -> std::collections::HashSet<String> {
+        let exported: std::collections::HashSet<&String> = self.exported.iter().collect();
+        self.flags.iter().filter(|k| !exported.contains(k)).map(|k| k.splitn(3, ':').take(2).collect::<Vec<_>>().join(":")).collect()
+    }
 }
 
 pub struct App {
@@ -47,6 +82,10 @@ pub struct App {
     out_progress: Progress,
     state: Mutex<State>,
     deleter: Deleter,
+    /// the days being looked at for cleaning up, and what would go
+    clean: RwLock<Library>,
+    clean_progress: Progress,
+    plan: Mutex<Option<cleanup::Plan>>,
     pub shell: &'static str,
     pub picker: std::sync::OnceLock<Picker>,
     pub window: std::sync::OnceLock<WindowCtl>,
@@ -72,12 +111,13 @@ fn now_ms() -> u64 {
 }
 
 impl App {
-    /// `?src=out` addresses the export-folder library; anything else the card.
+    /// `?src=out` addresses the export-folder library, `?src=clean` the days
+    /// being cleaned up; anything else the card.
     fn lib_for(&self, params: &HashMap<String, String>) -> &RwLock<Library> {
-        if params.get("src").map(String::as_str) == Some("out") {
-            &self.out
-        } else {
-            &self.lib
+        match params.get("src").map(String::as_str) {
+            Some("out") => &self.out,
+            Some("clean") => &self.clean,
+            _ => &self.lib,
         }
     }
 
@@ -90,6 +130,9 @@ impl App {
             out_progress: Progress::default(),
             state: Mutex::new(state),
             deleter: Deleter::default(),
+            clean: RwLock::new(Library::default()),
+            clean_progress: Progress::default(),
+            plan: Mutex::new(None),
             shell,
             picker: std::sync::OnceLock::new(),
             window: std::sync::OnceLock::new(),
@@ -501,9 +544,13 @@ fn api(app: &Arc<App>, mut req: Request, path: &str, params: &HashMap<String, St
             if !p.is_dir() {
                 return err(req, 400, "Folder not found");
             }
-            let imported: std::collections::HashSet<String> = app.state.lock().unwrap().imported.iter().cloned().collect();
-            let mut sv = library::survey(&p, &imported);
+            let (imported, waiting, marks): (std::collections::HashSet<String>, _, _) = {
+                let s = app.state.lock().unwrap();
+                (s.imported.iter().cloned().collect(), s.waiting(), s.days.clone())
+            };
+            let mut sv = library::survey(&p, &imported, &waiting);
             sv["volume"] = json!(volume_of(&p));
+            sv["marks"] = Value::Object(marks);
             send_json(req, 200, sv)
         }
         ("/api/open", _, true, _) => {
@@ -514,7 +561,7 @@ fn api(app: &Arc<App>, mut req: Request, path: &str, params: &HashMap<String, St
                 return err(req, 400, "Folder not found");
             }
             let s = |k: &str| body.get(k).and_then(Value::as_str).filter(|v| !v.is_empty()).map(String::from);
-            let scope = library::Scope { folder: s("folder"), from: s("from"), to: s("to"), after: body.get("after").and_then(Value::as_f64) };
+            let scope = library::Scope { folder: s("folder"), from: s("from"), to: s("to"), after: body.get("after").and_then(Value::as_f64), days: None };
             // leftovers from a session that quit mid-undo window: finish that delete
             app.deleter.purge_stale(&p);
             app.progress.scanning.store(true, Ordering::SeqCst);
@@ -589,11 +636,30 @@ fn api(app: &Arc<App>, mut req: Request, path: &str, params: &HashMap<String, St
             let Some(root) = root.filter(|_| !photos.is_empty()) else { return err(req, 400, "Nothing to delete") };
             let keep_raw = body.get("keepRaw").and_then(Value::as_bool).unwrap_or(false);
             let photos: Vec<Photo> = if keep_raw { photos.into_iter().map(|p| Photo { raw: None, ..p }).collect() } else { photos };
-            match app.deleter.remove(&root, &photos) {
+            match app.deleter.remove(&root, &photos, UNDO_MS) {
                 Ok(token) => send_json(req, 200, json!({ "token": token, "undoMs": UNDO_MS })),
                 Err(e) => err(req, 500, &e),
             }
         }
+        ("/api/days", _, _, true) => {
+            // mark days done / not done by hand (done: null forgets the mark)
+            let body = read_json(&mut req);
+            let Some(map) = body.get("days").and_then(Value::as_object) else { return err(req, 400, "days must be an object") };
+            let marks = {
+                let mut s = app.state.lock().unwrap();
+                for (day, m) in map {
+                    match m.get("done").and_then(Value::as_bool) {
+                        Some(done) => s.days.insert(day.clone(), json!({ "done": done, "n": m.get("n").and_then(Value::as_u64).unwrap_or(0) })),
+                        None => s.days.remove(day),
+                    };
+                }
+                s.days.clone()
+            };
+            app.save_state();
+            send_json(req, 200, json!({ "marks": marks }))
+        }
+        ("/api/cleanup/plan", _, true, _) => cleanup_plan(app, req),
+        ("/api/cleanup", _, true, _) => cleanup_run(app, req),
         ("/api/undo-delete", _, true, _) => {
             let body = read_json(&mut req);
             let token = body.get("token").and_then(Value::as_str).unwrap_or("");
@@ -604,6 +670,78 @@ fn api(app: &Arc<App>, mut req: Request, path: &str, params: &HashMap<String, St
             }
         }
         _ => err(req, 404, "not found"),
+    }
+}
+
+/// What deleting some days would take away. Reads only.
+fn cleanup_plan(app: &Arc<App>, mut req: Request) {
+    let body = read_json(&mut req);
+    let Some(p) = body.get("path").and_then(Value::as_str).map(expand) else { return err(req, 400, "Folder not found") };
+    let root = fs::canonicalize(&p).unwrap_or(p);
+    let days: std::collections::HashSet<String> =
+        body.get("days").and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default();
+    if !root.is_dir() || days.is_empty() {
+        return err(req, 400, "No days chosen");
+    }
+    // another folder to look for copies in
+    if let Some(d) = body.get("look").and_then(Value::as_str).map(expand) {
+        if !d.is_dir() {
+            return err(req, 400, "That folder doesn't exist");
+        }
+        app.state.lock().unwrap().add_dest(&d);
+        app.save_state();
+    }
+    *app.plan.lock().unwrap() = None;
+    let scope = library::Scope { days: Some(days.clone()), ..Default::default() };
+    let Some(lib) = library::scan(&root, &scope, &app.clean_progress) else { return err(req, 409, "superseded by a newer look") };
+    let (known, dirs) = {
+        let s = app.state.lock().unwrap();
+        (s.known(), s.copy_dirs())
+    };
+    let plan = cleanup::plan(format!("{:x}", now_ms()), &lib, &days, &known, &cleanup::Copies::index(&dirs, &root));
+    let mut out = plan.body.clone();
+    out["looked"] = json!(dirs.iter().filter(|d| d.is_dir()).map(|d| d.to_string_lossy()).collect::<Vec<_>>());
+    *app.clean.write().unwrap() = lib;
+    *app.plan.lock().unwrap() = Some(plan);
+    send_json(req, 200, out)
+}
+
+/// Delete the days of the plan just looked at. The numbers the user was shown
+/// (and typed) come along, everything is checked again, and any difference
+/// stops it: a changed file, a copy that has gone, a pick not exported yet.
+fn cleanup_run(app: &Arc<App>, mut req: Request) {
+    let body = read_json(&mut req);
+    let n = |k: &str| body.get(k).and_then(Value::as_u64).map(|v| v as usize);
+    let Some(plan) = app.plan.lock().unwrap().take() else { return err(req, 409, "Look at the days again first") };
+    if body.get("plan").and_then(Value::as_str) != Some(plan.id.as_str()) || n("files") != Some(plan.files) || n("noCopy") != Some(plan.no_copy) || n("rawNoCopy") != Some(plan.raw_no_copy) {
+        return err(req, 409, "These aren't the days you looked at. Nothing was deleted");
+    }
+    let (known, dirs) = {
+        let s = app.state.lock().unwrap();
+        (s.known(), s.copy_dirs())
+    };
+    let now = {
+        let lib = app.clean.read().unwrap();
+        let days = lib.scope.days.clone().unwrap_or_default();
+        cleanup::plan(plan.id.clone(), &lib, &days, &known, &cleanup::Copies::index(&dirs, &plan.root))
+    };
+    if now.waiting > 0 {
+        return err(req, 409, "Some picks of these days aren't exported yet. Nothing was deleted");
+    }
+    if !cleanup::unchanged(&plan) || now.files != plan.files || now.no_copy != plan.no_copy || now.raw_no_copy != plan.raw_no_copy {
+        return err(req, 409, "Something changed since you looked. Nothing was deleted");
+    }
+    match app.deleter.remove(&plan.root, &plan.photos, CLEANUP_UNDO_MS) {
+        Ok(token) => {
+            *app.clean.write().unwrap() = Library::default();
+            let mut lib = app.lib.write().unwrap();
+            if lib.root.as_ref().map_or(false, |r| r.starts_with(&plan.root) || plan.root.starts_with(r)) {
+                *lib = Library::default(); // it lists photos that are gone
+            }
+            drop(lib);
+            send_json(req, 200, json!({ "token": token, "undoMs": CLEANUP_UNDO_MS, "files": plan.files }))
+        }
+        Err(e) => err(req, 500, &e),
     }
 }
 
@@ -840,7 +978,11 @@ fn export(app: Arc<App>, mut req: Request) {
     if let Err(e) = fs::create_dir_all(&dest) {
         return err(req, 500, &e.to_string());
     }
-    app.state.lock().unwrap().last_dest = Some(dest.to_string_lossy().to_string());
+    {
+        let mut s = app.state.lock().unwrap();
+        s.last_dest = Some(dest.to_string_lossy().to_string());
+        s.add_dest(&dest);
+    }
     let (tx, rx) = mpsc::channel::<Vec<u8>>();
     let worker_app = app.clone();
     std::thread::spawn(move || {
@@ -926,6 +1068,7 @@ fn export_edited(app: &Arc<App>, mut req: Request, params: &HashMap<String, Stri
             {
                 let mut s = app.state.lock().unwrap();
                 s.last_dest = Some(dest.to_string_lossy().to_string());
+                s.add_dest(&dest);
                 if !s.exported.contains(&photo.key) {
                     s.exported.push(photo.key.clone());
                 }
@@ -945,7 +1088,7 @@ fn export_edited(app: &Arc<App>, mut req: Request, params: &HashMap<String, Stri
 
 /// Deleting from the card is permanent, so it happens in two steps: files are
 /// renamed (instant, same volume) into a hidden holding folder on the card,
-/// then removed for good after UNDO_MS unless undone. Quitting finishes any
+/// then removed for good after the undo window unless undone. Quitting finishes any
 /// pending delete; a crash leaves it to be finished on the card's next open.
 #[derive(Default)]
 struct Deleter {
@@ -969,7 +1112,7 @@ fn purge_job(job: Job) {
 }
 
 impl Deleter {
-    fn remove(&self, root: &Path, photos: &[Photo]) -> Result<String, String> {
+    fn remove(&self, root: &Path, photos: &[Photo], undo_ms: u64) -> Result<String, String> {
         let token = {
             let mut s = self.seq.lock().unwrap();
             *s += 1;
@@ -1017,7 +1160,7 @@ impl Deleter {
         let pending = self.pending.clone();
         let t = token.clone();
         std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(UNDO_MS));
+            std::thread::sleep(Duration::from_millis(undo_ms));
             let job = pending.lock().unwrap().remove(&t);
             if let Some(job) = job {
                 purge_job(job);

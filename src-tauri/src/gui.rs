@@ -90,7 +90,14 @@ fn build_menu<R: tauri::Runtime>(h: &tauri::AppHandle<R>) -> tauri::Result<tauri
                 h,
                 "Card",
                 true,
-                &[&item("open", "Choose Folder, Dates or Card…   O")?, &item("eject", "Eject Card   ⌘E")?],
+                &[
+                    &item("open", "Choose Folder, Dates or Card…   O")?,
+                    &P::separator(h)?,
+                    &item("daydone", "Mark Day Done / Not Done   D")?,
+                    &item("cleanup", "Clean Up Done Days…   X")?,
+                    &P::separator(h)?,
+                    &item("eject", "Eject Card   ⌘E")?,
+                ],
             )?,
             &Submenu::with_items(h, "Edit", true, &[&P::cut(h, None)?, &P::copy(h, None)?, &P::paste(h, None)?, &P::select_all(h, None)?])?,
             &Submenu::with_items(

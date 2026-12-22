@@ -5,6 +5,7 @@
 //        [--port 4870] [--no-open]
 #![cfg_attr(all(not(debug_assertions), target_os = "windows"), windows_subsystem = "windows")]
 
+mod cleanup;
 mod jpeg;
 mod library;
 mod server;

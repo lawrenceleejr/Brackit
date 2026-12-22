@@ -130,19 +130,21 @@ pub struct Scope {
     pub to: Option<String>,
     /// only files written after this time (ms since epoch): "since last import"
     pub after: Option<f64>,
+    /// only these local days ("YYYY-MM-DD")
+    pub days: Option<std::collections::HashSet<String>>,
 }
 
 impl Scope {
     fn day_ok(&self, day: &str) -> bool {
-        self.from.as_deref().map_or(true, |f| day >= f) && self.to.as_deref().map_or(true, |t| day <= t)
+        self.from.as_deref().map_or(true, |f| day >= f) && self.to.as_deref().map_or(true, |t| day <= t) && self.days.as_ref().map_or(true, |d| d.contains(day))
     }
 }
 
-fn mtime_ms(md: &std::fs::Metadata) -> f64 {
+pub fn mtime_ms(md: &std::fs::Metadata) -> f64 {
     md.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis() as f64).unwrap_or(0.0)
 }
 
-fn local_day(ms: f64) -> String {
+pub fn local_day(ms: f64) -> String {
     use chrono::{Local, TimeZone};
     Local.timestamp_millis_opt(ms as i64).single().map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default()
 }
@@ -152,22 +154,35 @@ fn local_day(ms: f64) -> String {
 /// capture), never the photos themselves.
 /// `imported` holds "name:size" of every card file exported before; the newest
 /// of those found on this card marks where "since last import" starts.
-pub fn survey(root: &Path, imported: &std::collections::HashSet<String>) -> serde_json::Value {
+/// `waiting` holds the same for picks not exported yet. `days` in the result
+/// says, per day, what a day being done with is judged by.
+pub fn survey(root: &Path, imported: &std::collections::HashSet<String>, waiting: &std::collections::HashSet<String>) -> serde_json::Value {
     let mut files = Vec::new();
     walk(root, 0, &mut files);
     files.retain(|f| !f.file_name().map_or(false, |n| is_raw(&n.to_string_lossy())));
     let mut groups: std::collections::BTreeMap<(String, String), (u64, u64)> = Default::default();
     let mut times: Vec<f64> = Vec::with_capacity(files.len());
     let mut last_imported: Option<f64> = None;
+    #[derive(Default)]
+    struct Day { total: u64, exported: u64, waiting: u64, newest: f64 }
+    let mut days: std::collections::BTreeMap<String, Day> = Default::default();
     for f in &files {
         let Ok(md) = std::fs::metadata(f) else { continue };
         let ms = mtime_ms(&md);
         times.push(ms);
         let fname = f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        if imported.contains(&format!("{}:{}", fname, md.len())) {
-            last_imported = Some(last_imported.map_or(ms, |l: f64| l.max(ms)));
-        }
+        let known = format!("{}:{}", fname, md.len());
         let day = local_day(ms);
+        let d = days.entry(day.clone()).or_default();
+        d.total += 1;
+        d.newest = d.newest.max(ms);
+        if imported.contains(&known) {
+            last_imported = Some(last_imported.map_or(ms, |l: f64| l.max(ms)));
+            d.exported += 1;
+        }
+        if waiting.contains(&known) {
+            d.waiting += 1;
+        }
         let folder = f.parent().and_then(|p| p.strip_prefix(root).ok()).map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_default();
         let name = f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         let e = groups.entry((folder, day)).or_default();
@@ -186,12 +201,20 @@ pub fn survey(root: &Path, imported: &std::collections::HashSet<String>) -> serd
             "firstDay": if newer.is_empty() { serde_json::Value::Null } else { local_day(first).into() },
         })
     });
-    serde_json::json!({ "root": root.to_string_lossy(), "total": files.len(), "groups": groups, "sinceLast": since_last })
+    // "newer": something was shot that day after the last photo exported
+    let days: serde_json::Map<String, serde_json::Value> = days
+        .into_iter()
+        .map(|(day, d)| {
+            let newer = last_imported.map_or(false, |l| d.newest > l);
+            (day, serde_json::json!({ "total": d.total, "exported": d.exported, "waiting": d.waiting, "newer": newer }))
+        })
+        .collect();
+    serde_json::json!({ "root": root.to_string_lossy(), "total": files.len(), "groups": groups, "sinceLast": since_last, "days": days })
 }
 
 const SKIP: [&str; 5] = [".Trashes", ".Spotlight-V100", ".fseventsd", "node_modules", ".git"];
 
-fn ext_lower(name: &str) -> String {
+pub fn ext_lower(name: &str) -> String {
     Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase()
 }
 pub fn is_jpeg(name: &str) -> bool {
@@ -204,7 +227,7 @@ pub fn is_raw(name: &str) -> bool {
     ext_lower(name) == "raf"
 }
 
-fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+pub fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
     if depth > 6 {
         return;
     }
@@ -312,7 +335,7 @@ pub fn scan(root: &Path, scope: &Scope, progress: &Progress) -> Option<Library> 
     // RAWs aren't shown; they're attached to their set for export/delete
     let (raws, mut files): (Vec<PathBuf>, Vec<PathBuf>) =
         files.into_iter().partition(|f| f.file_name().map_or(false, |n| is_raw(&n.to_string_lossy())));
-    if scope.from.is_some() || scope.to.is_some() || scope.after.is_some() {
+    if scope.from.is_some() || scope.to.is_some() || scope.after.is_some() || scope.days.is_some() {
         files.retain(|f| {
             std::fs::metadata(f)
                 .map(|md| {

@@ -158,13 +158,24 @@
 
   function survey() {
     const imported = new Set(store.get('imported', []));
+    const exported = new Set(store.get('exported', []));
+    const waiting = new Set(store.get('flags', []).filter((k) => !exported.has(k)).map((k) => k.split(':').slice(0, 2).join(':')));
+    const days = {};
     const groups = new Map();
     const times = [];
     let lastImported = null;
     for (const f of L.files) {
       if (isRaw(f.name)) continue;
       times.push(f.mtime);
-      if (imported.has(`${f.name}:${f.size}`)) lastImported = Math.max(lastImported ?? f.mtime, f.mtime);
+      const known = `${f.name}:${f.size}`;
+      const d = (days[localDay(f.mtime)] ||= { total: 0, exported: 0, waiting: 0, newest: 0 });
+      d.total++;
+      d.newest = Math.max(d.newest, f.mtime);
+      if (waiting.has(known)) d.waiting++;
+      if (imported.has(known)) {
+        d.exported++;
+        lastImported = Math.max(lastImported ?? f.mtime, f.mtime);
+      }
       const k = `${f.folder}\u0000${localDay(f.mtime)}`;
       const g = groups.get(k) || { folder: f.folder, day: localDay(f.mtime), photos: 0, videos: 0 };
       isVideo(f.name) ? g.videos++ : g.photos++;
@@ -176,7 +187,11 @@
       const newer = times.filter((t) => t > lastImported);
       sinceLast = { after: lastImported, count: newer.length, firstDay: newer.length ? localDay(Math.min(...newer)) : null };
     }
-    return { root: L.root, total: times.length, groups: sorted, sinceLast, volume: null };
+    for (const d of Object.values(days)) {
+      d.newer = lastImported != null && d.newest > lastImported;
+      delete d.newest;
+    }
+    return { root: L.root, total: times.length, groups: sorted, sinceLast, volume: null, days, marks: store.get('days', {}) };
   }
 
   // Brackets: frames sharing a capture time, each a different film
@@ -480,6 +495,15 @@
       case '/api/edits':
         store.set('edits', body().edits || {});
         return json({ ok: true });
+      case '/api/days': {
+        const marks = store.get('days', {});
+        for (const [day, m] of Object.entries(body().days || {})) {
+          if (typeof m.done === 'boolean') marks[day] = { done: m.done, n: m.n || 0 };
+          else delete marks[day];
+        }
+        store.set('days', marks);
+        return json({ marks });
+      }
       case '/api/pick':
         return json({ path: null });
       case '/api/reveal':
@@ -487,6 +511,8 @@
         return json({ ok: true });
       case '/api/delete':
       case '/api/undo-delete':
+      case '/api/cleanup':
+      case '/api/cleanup/plan':
       case '/api/eject':
       case '/api/export':
       case '/api/export-edited':

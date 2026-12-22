@@ -21,6 +21,7 @@ const files = {
   'app.js': r('web/app.js'),
   'tools.js': r('web/tools.js'),
   'library.js': r('web/library.js'),
+  'cleanup.js': r('web/cleanup.js'),
   'lite.js': r('web/lite.js'),
   'style.css': r('web/style.css'),
   'icon.svg': r('web/icon.svg'),
@@ -81,12 +82,13 @@ swap('<body>', '<body class="lite">');
 swap('<p class="build lite-only"></p>', `<p class="build lite-only">${build}</p>`);
 swap('<p class="build lite-only"></p>', `<p class="build lite-only">${build}</p>`);
 swap(
-  '<script src="app.js"></script>\n  <script src="tools.js"></script>\n  <script src="library.js"></script>',
+  '<script src="app.js"></script>\n  <script src="tools.js"></script>\n  <script src="library.js"></script>\n  <script src="cleanup.js"></script>',
   [
     `<script src="lite.js?v=${v}"></script>`,
     `<script src="app.js?v=${v}"></script>`,
     `<script src="tools.js?v=${v}"></script>`,
     `<script src="library.js?v=${v}"></script>`,
+    `<script src="cleanup.js?v=${v}"></script>`,
     `<script>if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});</script>`,
   ].join('\n  ')
 );

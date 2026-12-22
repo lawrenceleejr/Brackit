@@ -74,6 +74,7 @@ async function boot() {
 
 async function showWelcome() {
   $('#viewer').hidden = true;
+  $('#cleanup').hidden = true;
   $('#survey').hidden = true;
   $('#welcome').hidden = false;
   $('#bar .center').hidden = true;
@@ -214,6 +215,7 @@ function showSurvey(sv) {
   }
   $('#welcome').hidden = true;
   $('#viewer').hidden = true;
+  $('#cleanup').hidden = true;
   $('#survey').hidden = false;
   // the photo viewer's top-bar items don't apply here
   $('#bar .center').hidden = true;
@@ -270,6 +272,7 @@ function renderSurvey() {
   SV.days = surveyDays();
   document.querySelectorAll('#survey-folders .chip').forEach((c) => c.classList.toggle('on', c.dataset.folder === SV.folder));
   drawSurveyChart();
+  renderDays();
   const sel = selectedDays();
   let photos = sel.reduce((a, d) => a + d.photos, 0);
   let videos = sel.reduce((a, d) => a + d.videos, 0);
@@ -333,6 +336,15 @@ function drawSurveyChart() {
     const x = i * step + (step - bw) / 2;
     const r = mk('rect', { x: x.toFixed(2), y: (H - h).toFixed(2), width: bw.toFixed(2), height: h.toFixed(2), class: inSel(d.day) ? 'bar on' : 'bar' });
     r.append(Object.assign(document.createElementNS(NS, 'title'), { textContent: `${niceDay(d.day)}: ${fmtN(d.n)}` }));
+    // the part of the day already exported, and whether the day is done
+    // (whole days: not when looking at one folder)
+    const info = !SV.folder && dayInfo(d.day);
+    if (info && info.exported) {
+      const eh = Math.max(1, (info.exported / max) * H);
+      mk('rect', { x: x.toFixed(2), y: (H - eh).toFixed(2), width: bw.toFixed(2), height: eh.toFixed(2), class: 'exp' });
+    }
+    const st = dayStatus(d.day);
+    if (st) mk('circle', { cx: (x + bw / 2).toFixed(2), cy: H + 5, r: 2, class: st });
   }
   // baseline, the tallest day labelled directly, and sparse date labels
   mk('line', { x1: 0, x2: W, y1: H + 0.5, y2: H + 0.5, class: 'base' });
@@ -513,7 +525,8 @@ function loadLibrary(lib) {
   DISP.clear();
   infoCache.clear();
   if (typeof metaCache !== 'undefined') metaCache.clear();
-  lastDeletes.length = 0; // undo applies to the library it was made in
+  // undo applies to the library it was made in (a clean-up: to the card)
+  for (let i = lastDeletes.length; i--; ) if (!lastDeletes[i].card) lastDeletes.splice(i, 1);
   resetThumbs();
   applyFilter(false);
   let saved = 0;
@@ -3431,6 +3444,10 @@ async function undoDelete() {
   } catch (e) {
     return toast(e.message, { ms: 3500 });
   }
+  if (d.card) {
+    await openFolder(d.card); // read the card again: the days are back
+    return toast('Restored');
+  }
   d.restore();
   render();
   updateFlagsUi();
@@ -3876,6 +3893,8 @@ const MENU = [
   ]],
   ['Card', [
     { id: 'open', label: 'Choose folder, dates or card…', key: 'O', press: { key: 'o' }, when: inViewer },
+    { id: 'daydone', label: 'Mark day done / not done', key: 'D', press: { key: 'd' }, when: () => !$('#survey').hidden && !!(SV.data && SV.data.days) },
+    { id: 'cleanup', label: 'Clean up done days…', key: 'X', press: { key: 'x' }, when: () => !$('#survey').hidden && !LITE && doneDays().length > 0 },
     { id: 'eject', label: 'Eject card', key: '⌘E', press: { key: 'e', metaKey: true }, when: () => !!(S.lib && S.lib.volume && S.lib.volume.ejectable) },
   ]],
   ['Library', [
@@ -3967,6 +3986,12 @@ function onKey(e) {
   const undoKey = cmd && !e.shiftKey && (e.key === 'z' || e.key === 'Z');
   const ejectKey = cmd && (e.key === 'e' || e.key === 'E');
   if ((e.metaKey || e.ctrlKey || e.altKey) && !digit && !delKey && !undoKey && !ejectKey) return;
+  if (cleaning()) {
+    // before anything else: no other key works while days are being deleted
+    e.preventDefault();
+    cleanupKey(e, digit ? digit[1] : e.key);
+    return;
+  }
   if (ejectKey) {
     e.preventDefault();
     if (S.lib && S.lib.volume && S.lib.volume.ejectable) ejectCard(S.lib.root, S.lib.volume.name);
@@ -4077,6 +4102,9 @@ function onKey(e) {
     else if (k === 'l' || k === 'L') quickRange('last');
     else if (k === 'w' || k === 'W') quickRange('week');
     else if (k === 'n' || k === 'N') quickRange('new');
+    else if (k === 'd' || k === 'D') markDays();
+    else if (k === 'x' || k === 'X') openCleanup();
+    else if (k === 'Undo') undoDelete();
     else if (k === 'ArrowLeft' || k === 'ArrowRight') stepDay(k === 'ArrowRight' ? 1 : -1, e.shiftKey);
     else if (k === '[' || k === ']') stepSurveyFolder(k === ']' ? 1 : -1);
     else if (k === 'f' || k === 'F') toggleFullscreen();

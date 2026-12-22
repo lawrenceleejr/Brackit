@@ -50,6 +50,10 @@ probably useful to you as well.
   0–5 stars, flag (`P`), filter, and see each photo's recipe.
 - **Card housekeeping.** Open just a folder or a range of days (or "new since
   last import"), delete the looks you didn't pick, and eject the card.
+- **Days done with.** The chart shows how much of each day you've exported and
+  marks the days you're likely done with (`D` changes your mind). `X` cleans
+  them off the card, carefully: you tick the days, see every shot that has no
+  copy elsewhere, type the number of files, and have a minute to undo it.
 - Videos from the card show up too and can be exported.
 
 ## Install
@@ -138,6 +142,7 @@ can eject the card and carry on later.
 | `⌘⌫` / `Ctrl+Backspace` | delete this set from the card (undo for 10 s with `⌘Z` / `Ctrl+Z`) |
 | `O` | choose another folder, dates or card; there `←` `→` choose a day (`⇧` widens), `[` `]` a folder, `Enter` opens |
 | `M` | the menu (`↑` `↓` `Enter`) |
+| `D`, `X` on the card screen | mark a day done / not done; clean up done days |
 | `⌘E` / `Ctrl+E` | eject the card |
 | `F` | full screen |
 | `?` | all keys |
@@ -147,7 +152,14 @@ Every tool is also in the **Menu** (top right) and, on macOS, the menu bar.
 ## Good to know
 
 - **Nothing on the card is changed** unless you delete something, and deletes
-  can be undone for 10 seconds.
+  can be undone for 10 seconds (cleaning up days: a minute). Quitting or
+  ejecting the card ends the undo.
+- **A day is "likely done"** when something of it was exported, no pick of it is
+  still waiting, and nothing was shot after your last export. It's a guess, so
+  cleaning up never ticks a day for you. It counts a photo as copied only if
+  the copy is in your export folders at that moment; if you've moved your
+  exports, point it at the new folder (`O` there). RAW files that aren't beside
+  a JPEG are left alone.
 - **Exports are exact copies.** Only cropped or levelled photos are
   re-encoded (at JPEG quality 95, keeping the camera's metadata and film
   simulation).

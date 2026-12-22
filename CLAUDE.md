@@ -41,9 +41,10 @@ Anything slower feels sluggish.
 
 - `src-tauri/src/`: `server.rs` (HTTP API), `library.rs` (scan, grouping,
   RAW matching), `jpeg.rs` (EXIF / MakerNote / MPF parsing, metadata dump),
+  `cleanup.rs` (what cleaning up days would delete, and whether copies exist),
   `gui.rs` (Tauri window + Mac menu bar), `main.rs` (CLI / `--serve`).
 - `web/`: `app.js` (viewer, picks, export, survey, menu), `tools.js` (loupe,
-  clipping, annotations), `library.js` (export-folder Library), plus
+  clipping, annotations), `library.js` (export-folder Library), `cleanup.js` (done days, clean-up), plus
   `index.html` / `style.css`. Embedded into the binary at build time.
 - `site/`: the Hugo website (deployed by `.github/workflows/pages.yml`).
 - **Brackit Lite** (the web version, at `/lite/` on the website): the same
@@ -70,6 +71,11 @@ Anything slower feels sluggish.
 - The photos are the content: minimal chrome, one accent colour (amber =
   picked), Tufte-style data displays (no chart junk).
 - Never modify files on the card except through the delete-with-undo path.
+- **Cleaning up days** (`/api/cleanup/plan`, then `/api/cleanup`) deletes only the
+  plan last looked at: the numbers shown come back with the request, and the
+  server checks files, copies and waiting picks again. A copy counts only if
+  it's found off the card at that moment. Never tick days for the user, or skip
+  a step. `test/cleanup.test.js` and `test/ui/cleanup.test.js` check.
 - **Edits** (`S.edits[key]`): `{ angle, crop, aspect, levels? }`. Straighten
   and crop are shared by a bracket's looks, levels are per look. Code that
   draws crops uses `cropOf(p)`; `editOf(p)` (any edit) decides re-encoding on

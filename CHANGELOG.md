@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+**Days done with**
+- On the card screen, each day's bar shows how much of it was exported, and
+  days you're likely done with are marked: something was exported, no pick is
+  waiting, and nothing was shot after your last export. `D` marks a day done,
+  or not done, by hand.
+- `X` cleans done days off the card. Nothing is ticked for you; it looks for
+  each exported photo's copy in your export folders, shows every shot that has
+  none, asks you to type the number of files, checks everything again, and can
+  be undone for a minute.
+
 ## 0.1.2
 
 **Fixes**

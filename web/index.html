@@ -69,11 +69,32 @@
           <span id="survey-quick" class="quick"><button data-q="new" hidden></button><button data-q="all">All <kbd>A</kbd></button><button data-q="last">Last day <kbd>L</kbd></button><button data-q="week">Last 7 days <kbd>W</kbd></button></span>
         </div>
         <svg id="survey-chart" preserveAspectRatio="none"></svg>
+        <div id="survey-days" hidden>
+          <span id="days-legend" class="muted"></span>
+          <span id="day-words"></span>
+          <button id="day-mark" class="link" title="A day marked done can be cleaned off the card (D)" hidden></button>
+          <button id="clean-open" class="link" title="Delete days you're done with from the card (X)" hidden>Clean up done days… <kbd>X</kbd></button>
+        </div>
       </div>
       <div class="survey-foot">
         <span id="survey-sel"></span>
         <span id="survey-status" class="muted"></span>
         <button id="survey-open" class="btn primary">Open</button><kbd class="after">↵</kbd>
+      </div>
+    </div>
+  </main>
+
+  <main id="cleanup" hidden>
+    <div class="survey-inner clean-inner">
+      <div class="survey-head">
+        <h1>Clean up done days</h1>
+        <span id="clean-step" class="muted"></span>
+      </div>
+      <div id="clean-body"></div>
+      <div class="survey-foot">
+        <button id="clean-back" class="btn quiet">Cancel</button>
+        <span id="clean-status" class="muted"></span>
+        <button id="clean-go" class="btn" disabled></button>
       </div>
     </div>
   </main>
@@ -220,7 +241,9 @@
           <dt>S</dt><dd>your picks (there: R RAW, D folder)</dd>
           <dt>E</dt><dd>export your picks</dd>
           <dt class="full-only">⌘ ⌫</dt><dd class="full-only">delete the set from the card</dd>
-          <dt class="full-only">⌘ Z</dt><dd class="full-only">undo the delete (10 s)</dd>
+          <dt class="full-only">⌘ Z</dt><dd class="full-only">undo the delete (10 s; a clean-up, 1 min)</dd>
+          <dt>D</dt><dd>on the card screen: mark a day done / not done</dd>
+          <dt class="full-only">X</dt><dd class="full-only">there: clean up done days</dd>
           <dt class="full-only">⌘ E</dt><dd class="full-only">eject the card</dd>
           <dt>O</dt><dd>another folder, other days, other card</dd>
           <dt class="group full-only">Library</dt><dd class="full-only"></dd>
@@ -264,5 +287,6 @@
   <script src="app.js"></script>
   <script src="tools.js"></script>
   <script src="library.js"></script>
+  <script src="cleanup.js"></script>
 </body>
 </html>
