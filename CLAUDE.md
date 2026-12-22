@@ -42,6 +42,7 @@ Anything slower feels sluggish.
 - `src-tauri/src/`: `server.rs` (HTTP API), `library.rs` (scan, grouping,
   RAW matching), `jpeg.rs` (EXIF / MakerNote / MPF parsing, metadata dump),
   `cleanup.rs` (what cleaning up days would delete, and whether copies exist),
+  `photos_app.rs` (Mac app: adding to Apple Photos, add-only permission),
   `gui.rs` (Tauri window + Mac menu bar), `main.rs` (CLI / `--serve`).
 - `web/`: `app.js` (viewer, picks, export, survey, menu), `tools.js` (loupe,
   clipping, annotations), `library.js` (export-folder Library), `cleanup.js` (done days, clean-up), plus
@@ -97,5 +98,10 @@ Anything slower feels sluggish.
   (grey on iPhone), and copies inherit the setting. Only WebKit: in Chromium
   "sync" makes the paint wait and blows the flip budget.
   `test/ui/webkit.test.js` checks.
+- **Apple Photos** is the destination `photos:` (`PHOTOS`), not a folder:
+  anything that needs a folder uses `folderDest()`. Tests set
+  `BRACKIT_TEST_PHOTOS` to a folder that stands in for it. To type-check the
+  Mac code on Linux: `cargo check --target aarch64-apple-darwin` with stub
+  `CC_`/`AR_aarch64_apple_darwin`.
 - Every tool needs a key and an entry in the Menu (`MENU` in `web/app.js`)
   and in the Mac menu bar (`src-tauri/src/gui.rs`).

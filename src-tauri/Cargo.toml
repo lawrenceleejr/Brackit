@@ -13,7 +13,7 @@ path = "src/main.rs"
 default = ["gui"]
 # The Mac/Windows/Linux app window. Without it the binary is the
 # terminal + browser version only (`brackit --serve`).
-gui = ["dep:tauri", "dep:tauri-build", "dep:tauri-plugin-dialog"]
+gui = ["dep:tauri", "dep:tauri-build", "dep:tauri-plugin-dialog", "dep:objc2", "dep:objc2-foundation", "dep:objc2-photos", "dep:block2"]
 
 [dependencies]
 tiny_http = "0.12"
@@ -25,6 +25,13 @@ trash = "5"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 tauri = { version = "2", optional = true, features = [] }
 tauri-plugin-dialog = { version = "2", optional = true }
+
+# Apple Photos as an export destination (add-only)
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { version = "0.6", optional = true }
+block2 = { version = "0.6", optional = true }
+objc2-foundation = { version = "0.3", optional = true, features = ["NSDate", "NSError", "NSString", "NSURL"] }
+objc2-photos = { version = "0.3", optional = true, default-features = false, features = ["std", "block2", "PHAssetCreationRequest", "PHAssetChangeRequest", "PHChangeRequest", "dispatch2", "PHPhotoLibrary", "PhotosTypes"] }
 
 [build-dependencies]
 tauri-build = { version = "2", optional = true, features = [] }

@@ -183,6 +183,7 @@
         <label id="raw-opt" class="raw-opt" title="Also copy the RAW (.RAF) file for each photo that has one"><input type="checkbox" id="with-raw"> Include RAW <span id="raw-count" class="muted"></span> <kbd>R</kbd></label>
         <span class="muted">to</span>
         <button id="dest" class="link dest" title="Change destination (D)"></button><kbd>D</kbd>
+        <button id="to-photos" class="link full-only" title="Export to Apple Photos, or to a folder (P)" hidden></button><kbd id="to-photos-key" hidden>P</kbd>
         <button id="clear-flags" class="btn quiet">Clear</button>
         <button id="export" class="btn primary">Export</button><kbd class="after">E</kbd>
         <button id="staged-close" class="link close" title="Close (Esc or S)" aria-label="Close picks">×</button>
@@ -238,7 +239,7 @@
           <dt>R</dt><dd>reset</dd>
           <dt>↵ / Esc</dt><dd>done / cancel</dd>
           <dt class="group">Export and card</dt><dd></dd>
-          <dt>S</dt><dd>your picks (there: R RAW, D folder)</dd>
+          <dt>S</dt><dd>your picks (there: R RAW, D folder, P Apple Photos on a Mac)</dd>
           <dt>E</dt><dd>export your picks</dd>
           <dt class="full-only">⌘ ⌫</dt><dd class="full-only">delete the set from the card</dd>
           <dt class="full-only">⌘ Z</dt><dd class="full-only">undo the delete (10 s; a clean-up, 1 min)</dd>

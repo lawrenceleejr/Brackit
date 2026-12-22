@@ -27,7 +27,9 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const LITE = window.BrackitLite || null;
 // Media the page loads by setting src (not fetch) go through Lite there.
 const mediaUrl = (u) => (LITE ? LITE.url(u) : u);
-const homeless = (path) => (S.server.home ? path.replace(S.server.home, '~') : path);
+const PHOTOS = 'photos:'; // the destination that isn't a folder: Apple Photos (Mac app)
+const homeless = (path) => (path === PHOTOS ? 'Apple Photos' : S.server.home ? path.replace(S.server.home, '~') : path);
+const folderDest = () => (S.dest !== PHOTOS ? S.dest : S.server.lastFolder || S.server.defaultDest);
 
 const S = {
   server: null,
@@ -55,6 +57,7 @@ async function boot() {
   S.exported = new Set(S.server.exported || []);
   S.edits = S.server.edits || {};
   S.dest = S.server.lastDest || S.server.defaultDest;
+  if (S.dest === PHOTOS && !S.server.canPhotos) S.dest = folderDest();
   bindUi();
   const open = params.get('open');
   history.replaceState(null, '', location.pathname + (S.server.shell === 'tauri' ? '?shell=tauri' : ''));
@@ -2674,7 +2677,9 @@ async function renderStaged() {
   const total = bytes + (withRaw() ? rawBytes : 0);
   $('#staged-summary').textContent = items.length ? `${parts.join(' · ')} · ${fmtBytes(total)}` : 'No picks yet';
   $('#dest').textContent = homeless(S.dest);
-  $('#dest').title = S.dest;
+  $('#dest').title = S.dest === PHOTOS ? 'Added to your Photos library' : S.dest;
+  $('#to-photos').hidden = $('#to-photos-key').hidden = !S.server.canPhotos;
+  $('#to-photos').textContent = S.dest === PHOTOS ? 'or to a folder' : 'or to Photos';
   const pending = items.filter((p) => !written(p)).length;
   $('#export').disabled = !pending;
   $('#export').textContent = pending && pending < items.length ? `Export ${fmtN(pending)} new` : 'Export';
@@ -2693,7 +2698,7 @@ async function renderStaged() {
     meta.append(el('span', 'sim', p.kind === 'video' ? 'Video' : p.filmSim || 'Photo'), el('span', 'muted', p.name));
     tile.append(meta);
     if (withRaw() && p.rawName) meta.append(el('span', 'rawtag', '+RAW'));
-    if (written(p)) meta.append(el('span', 'there', 'in folder'));
+    if (written(p)) meta.append(el('span', 'there', S.dest === PHOTOS ? 'sent' : 'in folder'));
     else tile.classList.add('pending'); // will be written on export: outlined
     if (p.kind === 'video') tile.append(el('span', 'badge', 'video'));
     else if (editOf(p)) tile.append(el('span', 'badge', editLabel(p)));
@@ -2735,6 +2740,17 @@ async function renderStaged() {
     io.observe(thumb);
     grid.append(tile);
   }
+}
+
+// P: to Apple Photos, or back to the folder.
+function togglePhotos() {
+  if (!S.server.canPhotos || exporting) return;
+  if (S.dest === PHOTOS) S.dest = folderDest();
+  else {
+    S.server.lastFolder = S.dest;
+    S.dest = PHOTOS;
+  }
+  renderStaged();
 }
 
 // E: export everything staged, showing the staged view so progress is visible
@@ -2825,7 +2841,7 @@ async function doExport() {
     if (failed.length) bits.push(`${failed.length} failed — ${failed[0].name}: ${failed[0].error}${failed.length > 1 ? ' (and others)' : ''}`);
     result.append(el('span', '', bits.join(' · ') + ' → '));
     const reveal = el('button', '', homeless(S.dest));
-    reveal.title = 'Show in Finder';
+    reveal.title = S.dest === PHOTOS ? 'Open Photos' : 'Show in Finder';
     reveal.onclick = () => api('POST', '/api/reveal', { path: S.dest });
     result.append(reveal);
     const unpicked = unpickedIn(items.filter((p) => !failed.some((f) => f.name === p.name)));
@@ -2873,7 +2889,8 @@ function renderDest(dest) {
   const grid = $('#dest-grid');
   head.innerHTML = '';
   grid.innerHTML = '';
-  if (!dest.files || !dest.files.length) {
+  if (!dest.files || !dest.files.length || S.dest === PHOTOS) {
+    // (Brackit can add to Photos but not look into it)
     head.hidden = grid.hidden = true;
     return;
   }
@@ -3609,12 +3626,13 @@ function bindUi() {
   };
   $('#dest').onclick = async () => {
     if (LITE) return LITE.chooseDest();
-    const p = await chooseFolder('Export to…', S.dest);
+    const p = await chooseFolder('Export to…', folderDest());
     if (p) {
       S.dest = p;
       renderStaged();
     }
   };
+  $('#to-photos').onclick = togglePhotos;
   $('#ticks').onclick = (e) => {
     const r = e.target.getBoundingClientRect();
     S.idx = clamp(Math.floor(((e.clientX - r.left) / r.width) * S.view.length), 0, S.view.length - 1);
@@ -3903,6 +3921,7 @@ const MENU = [
   ['Export', [
     { id: 'staged', label: 'Show picks', key: 'S', press: { key: 's' }, when: inViewer },
     { id: 'export', label: 'Export picks', key: 'E', press: { key: 'e' }, when: () => inViewer() && stagedPhotos().length > 0 },
+    { id: 'tophotos', label: 'Export to Apple Photos', key: 'P', press: { key: 'p' }, when: () => !$('#staged').hidden && !!S.server.canPhotos, on: () => S.dest === PHOTOS },
   ]],
   ['Help', [{ id: 'keys', label: 'Keyboard shortcuts', key: '?', press: { key: '?' } }]],
 ];
@@ -4089,6 +4108,7 @@ function onKey(e) {
       $('#with-raw').checked = !$('#with-raw').checked;
       $('#with-raw').onchange();
     } else if (k === 'd' || k === 'D') $('#dest').click();
+    else if (k === 'p' || k === 'P') togglePhotos();
     else if ((k === 'x' || k === 'X') && $('#export-result .cleanup')) $('#export-result .cleanup').click();
     else if (k === 'f' || k === 'F') toggleFullscreen();
     else return;

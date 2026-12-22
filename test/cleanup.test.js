@@ -12,6 +12,8 @@ const { buildJpeg } = require('./fixture');
 
 const BIN = process.env.BRACKIT_BIN || path.join(__dirname, '..', 'src-tauri', 'target', 'release', process.platform === 'win32' ? 'brackit.exe' : 'brackit');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'brackit-clean-'));
+const photosApp = path.join(tmp, 'photos-app'); // stands in for Apple Photos
+fs.mkdirSync(photosApp);
 let proc;
 let base;
 let n = 0;
@@ -27,7 +29,7 @@ async function api(method, url, body) {
 }
 
 test.before(async () => {
-  proc = spawn(BIN, ['--serve', '--no-open', '--port', '0'], { env: { ...process.env, HOME: tmp, USERPROFILE: tmp } });
+  proc = spawn(BIN, ['--serve', '--no-open', '--port', '0'], { env: { ...process.env, HOME: tmp, USERPROFILE: tmp, BRACKIT_TEST_PHOTOS: photosApp } });
   base = await new Promise((resolve, reject) => {
     let out = '';
     proc.stdout.on('data', (d) => {
@@ -171,4 +173,34 @@ test('nothing is deleted when the numbers or the files are not what was looked a
   await refused('a plan is good for one try', await run(p));
   const foreign = await fetch(base + '/api/cleanup', { method: 'POST', body: '{}' });
   assert.equal(foreign.status, 403, 'only from the app itself');
+});
+
+test('export to Apple Photos: once each, the RAW with its JPEG, and never taken for a checked copy', async () => {
+  const c = await makeCard({ exportDays: [] });
+  const [jpg, raw] = c.names[1]; // DSCF…000.JPG and its RAF
+  const other = c.names[1][4];
+  const send = async (names, rawFor = []) => {
+    const r = await api('POST', '/api/export', { dest: 'photos:', ids: names.map(c.id), rawFor: rawFor.map(c.id) });
+    return JSON.parse(r.data.trim().split('\n').at(-1));
+  };
+  let r = await send([jpg, other], [jpg]);
+  assert.deepEqual([r.copied, r.skipped, r.failed], [3, 0, []]);
+  assert.deepEqual(files(photosApp), [jpg, raw, other].sort());
+  for (const f of files(photosApp)) assert.deepEqual(fs.readFileSync(path.join(photosApp, f)), fs.readFileSync(path.join(c.dcim, f)), f);
+  r = await send([jpg, other], [jpg]);
+  assert.deepEqual([r.copied, r.skipped], [0, 3], 'not twice');
+  assert.deepEqual((await api('GET', '/api/dest?path=photos:')).data.files.map((f) => f.name).sort(), [jpg, raw, other].sort());
+  // a cropped one: through a temporary file that doesn't stay
+  const body = fs.readFileSync(path.join(c.dcim, c.names[2][0]));
+  const e = await fetch(`${base}/api/export-edited?id=${c.id(c.names[2][0])}&dest=photos:&w=10&h=10`, { method: 'POST', headers: { 'X-Brackit': '1' }, body });
+  assert.equal(e.status, 200);
+  assert.ok(files(photosApp).includes(c.names[2][0]));
+  assert.deepEqual(fs.readdirSync(path.join(tmp, '.brackit')).filter((f) => f.startsWith('to-photos')), []);
+  const st = (await api('GET', '/api/state')).data;
+  assert.deepEqual([st.canPhotos, st.lastDest], [true, 'photos:']);
+  assert.ok(st.lastFolder && st.lastFolder !== 'photos:');
+  // cleaning up: sent, but it can't be checked
+  const p = await plan(c, [1]);
+  assert.deepEqual([p.days[0].saved, p.days[0].gone.length, p.days[0].inPhotos.length, p.days[0].never.length], [0, 0, 2, 0]);
+  assert.equal(p.noCopy, 2);
 });

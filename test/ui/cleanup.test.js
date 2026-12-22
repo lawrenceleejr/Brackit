@@ -17,6 +17,8 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'brackit-cleanui-'));
 const card = path.join(tmp, 'card');
 const dcim = path.join(card, 'DCIM', '100_FUJI');
 const dest = path.join(tmp, 'Pictures', 'Brackit');
+const photosApp = path.join(tmp, 'photos-app'); // stands in for Apple Photos
+fs.mkdirSync(photosApp);
 let browser;
 let server;
 let base;
@@ -66,7 +68,7 @@ test.before(async () => {
         fs.utimesSync(path.join(dcim, name), at, at);
         if (filmMode === 0x800 && s < exported) picks.push(name);
       }
-  server = spawn(BIN, ['--serve', '--no-open', '--port', '0'], { env: { ...process.env, HOME: tmp, USERPROFILE: tmp } });
+  server = spawn(BIN, ['--serve', '--no-open', '--port', '0'], { env: { ...process.env, HOME: tmp, USERPROFILE: tmp, BRACKIT_TEST_PHOTOS: photosApp } });
   base = await new Promise((resolve, reject) => {
     let o = '';
     server.stdout.on('data', (d) => {
@@ -101,7 +103,7 @@ test('done days: marked on the card screen, cleaned up in three steps, undone', 
   await key('ArrowRight');
   assert.match(await text('#day-words'), /5 of 42 exported · likely done/);
   await key('d'); // not done after all
-  assert.equal(await page.evaluate(() => dayStatus('2026-10-02')), null);
+  await page.waitForFunction(() => dayStatus('2026-10-02') === null);
   await key('ArrowRight');
   await key('ArrowRight');
   await key('d'); // the 5th: nothing exported, marked done by hand
@@ -177,5 +179,35 @@ test('done days: marked on the card screen, cleaned up in three steps, undone', 
   assert.ok(await page.locator('#survey').isVisible());
   assert.deepEqual(onCard(), before);
   assert.deepEqual(errors, []);
+  await page.close();
+});
+
+test('Apple Photos as the destination: P on the picks screen, E sends, P goes back to the folder', async () => {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: process.env.BRACKIT_SHOTS ? 2 : 1 });
+  await page.goto(`${base}/?open=${encodeURIComponent(card)}`);
+  await page.waitForSelector('#survey:not([hidden])');
+  await page.keyboard.press('l');
+  await page.keyboard.press('ArrowRight'); // the last day
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('#viewer:not([hidden])');
+  await page.keyboard.press('2');
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('1');
+  await page.keyboard.press('s');
+  await page.waitForSelector('#staged:not([hidden])');
+  await page.waitForFunction(() => $('#dest').textContent);
+  const folder = await page.locator('#dest').innerText();
+  await page.keyboard.press('p');
+  await page.waitForFunction(() => $('#dest').textContent === 'Apple Photos');
+  await page.waitForFunction(() => !$('#export').disabled);
+  await page.keyboard.press('e');
+  await page.waitForFunction(() => /Copied|failed/.test($('#export-result').textContent));
+  await page.waitForFunction(() => document.querySelectorAll('#staged-grid .there').length === 2);
+  assert.match(await page.locator('#export-result').innerText(), /Copied 2 → Apple Photos/);
+  await page.waitForTimeout(300);
+  await shot(page, 'to-photos');
+  assert.equal(fs.readdirSync(photosApp).length, 2);
+  await page.keyboard.press('p');
+  await page.waitForFunction((f) => $('#dest').textContent === f, folder);
   await page.close();
 });

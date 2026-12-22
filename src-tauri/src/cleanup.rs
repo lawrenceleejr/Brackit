@@ -16,6 +16,8 @@ pub struct Known {
     pub exported: HashSet<String>,
     pub imported: HashSet<String>,
     pub picks: HashSet<String>,
+    /// added to Apple Photos, where Brackit can't check
+    pub photos: HashSet<String>,
 }
 
 impl Known {
@@ -132,6 +134,8 @@ struct Day {
     bytes: u64,
     saved: usize,
     gone: Vec<String>,
+    /// added to Apple Photos: probably there, but it can't be checked
+    in_photos: Vec<String>,
     never: Vec<String>,
     waiting: usize,
     raws_no_copy: usize,
@@ -148,7 +152,7 @@ pub fn plan(id: String, lib: &Library, days: &HashSet<String>, known: &Known, co
         let Some(first) = shot.first() else { continue };
         let d = by_day.entry(library::local_day(first.mtime)).or_default();
         d.shots += 1;
-        let (mut exported, mut saved) = (false, false);
+        let (mut exported, mut saved, mut in_photos) = (false, false, false);
         for p in &shot {
             if p.video { d.videos += 1 } else { d.photos += 1 }
             d.bytes += p.size;
@@ -156,6 +160,7 @@ pub fn plan(id: String, lib: &Library, days: &HashSet<String>, known: &Known, co
             if known.exported(p) {
                 exported = true;
             }
+            in_photos = in_photos || known.photos.contains(&p.key);
             // (looked for even if this app doesn't remember exporting it)
             saved = saved || copies.hold(&p.file, &p.name, p.size, p.mtime, known.exported.contains(&p.key));
             let mut p = (*p).clone();
@@ -174,6 +179,8 @@ pub fn plan(id: String, lib: &Library, days: &HashSet<String>, known: &Known, co
         let shown = first.id.clone();
         if saved {
             d.saved += 1
+        } else if in_photos {
+            d.in_photos.push(shown)
         } else if exported {
             d.gone.push(shown)
         } else {
@@ -182,7 +189,7 @@ pub fn plan(id: String, lib: &Library, days: &HashSet<String>, known: &Known, co
     }
     let sum = |f: &dyn Fn(&Day) -> usize| by_day.values().map(f).sum::<usize>();
     let files = photos.len() + raws.len();
-    let no_copy = sum(&|d| d.gone.len() + d.never.len());
+    let no_copy = sum(&|d| d.gone.len() + d.in_photos.len() + d.never.len());
     let raw_no_copy = sum(&|d| d.raws_no_copy);
     let waiting = sum(&|d| d.waiting);
     let rows: Vec<Value> = by_day
@@ -191,7 +198,7 @@ pub fn plan(id: String, lib: &Library, days: &HashSet<String>, known: &Known, co
             json!({
                 "day": day, "shots": d.shots, "photos": d.photos, "videos": d.videos, "raws": d.raws,
                 "files": d.photos + d.videos + d.raws, "bytes": d.bytes,
-                "saved": d.saved, "gone": d.gone, "never": d.never,
+                "saved": d.saved, "gone": d.gone, "inPhotos": d.in_photos, "never": d.never,
                 "rawsNoCopy": d.raws_no_copy, "waiting": d.waiting,
             })
         })

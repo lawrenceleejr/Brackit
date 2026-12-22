@@ -12,6 +12,11 @@
   none, asks you to type the number of files, checks everything again, and can
   be undone for a minute.
 
+**Apple Photos** (Mac app)
+- `P` on the picks screen exports to Apple Photos instead of a folder, with
+  crops, levels and the camera data as in a folder; a RAW goes in with its
+  JPEG as one picture. Brackit may only add pictures, not look at your library.
+
 ## 0.1.2
 
 **Fixes**

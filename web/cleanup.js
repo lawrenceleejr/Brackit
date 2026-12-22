@@ -148,6 +148,7 @@ function cleanDays(p, body, go) {
     ['Shots', 'A bracket counts as one shot'],
     ['Copied', 'Shots with a copy found in your export folders just now'],
     ['Copy not found', 'Exported once, but the copy isn’t in the folders below any more'],
+    ...(p.days.some((d) => d.inPhotos.length) ? [['Sent to Photos', 'Added to Apple Photos, which Brackit can’t look into']] : []),
     ['Never exported', 'These exist only on the card'],
     ['RAW, no copy', 'RAW files without a copy'],
     ['Size', 'On the card'],
@@ -171,7 +172,7 @@ function cleanDays(p, body, go) {
     c0.append(box);
     const name = el('td', 'day', niceDay(d.day));
     if (d.waiting) name.append(el('span', 'muted', `  ${plural(d.waiting, 'pick')} not exported yet`));
-    tr.append(c0, name, num(d.shots), num(d.saved), num(d.gone.length, true), num(d.never.length, true), num(d.rawsNoCopy, true), el('td', 'num', fmtBytes(d.bytes)));
+    tr.append(c0, name, num(d.shots), num(d.saved), num(d.gone.length, true), ...(p.days.some((x) => x.inPhotos.length) ? [num(d.inPhotos.length, true)] : []), num(d.never.length, true), num(d.rawsNoCopy, true), el('td', 'num', fmtBytes(d.bytes)));
     tr.onclick = (e) => {
       e.preventDefault();
       CL.cursor = i;
@@ -200,7 +201,7 @@ function tickDay(d) {
 }
 async function lookElsewhere() {
   if (CL.busy) return;
-  const dir = await chooseFolder('Where are your exported photos?', S.dest);
+  const dir = await chooseFolder('Where are your exported photos?', folderDest());
   if (dir && cleaning()) planFor(CL.plan.days.map((d) => d.day), 'days', dir);
 }
 
@@ -228,8 +229,10 @@ function cleanLook(p, body, go) {
     body.append(g);
   };
   const gone = p.days.flatMap((d) => d.gone);
+  const inPhotos = p.days.flatMap((d) => d.inPhotos);
   const never = p.days.flatMap((d) => d.never);
   strip(`${plural(never.length, 'shot')} never exported: ${never.length === 1 ? 'this exists' : 'these exist'} only on the card`, never);
+  strip(`${plural(inPhotos.length, 'shot')} sent to Apple Photos: Brackit can’t check it’s still there, so please look`, inPhotos);
   strip(`${plural(gone.length, 'shot')} exported before, but the copy can’t be found`, gone);
   if (p.rawNoCopy) body.append(el('h3', '', `${plural(p.rawNoCopy, 'RAW file')} with no copy`));
   const risky = p.noCopy || p.rawNoCopy;
@@ -244,7 +247,7 @@ function cleanLook(p, body, go) {
       box.blur();
       go.disabled = !CL.ok;
     };
-    l.append(box, ' I’ve looked. I don’t need the ones without a copy. ', el('kbd', '', 'Y'));
+    l.append(box, ' I’ve looked. These can be deleted. ', el('kbd', '', 'Y'));
     body.append(l);
   } else body.append(el('p', '', 'Every shot has a copy.'));
   go.textContent = 'Continue ';
@@ -258,7 +261,7 @@ function cleanType(p, body, go) {
   const bad = [];
   if (p.noCopy) bad.push(plural(p.noCopy, 'shot'));
   if (p.rawNoCopy) bad.push(plural(p.rawNoCopy, 'RAW file'));
-  if (bad.length) body.append(el('p', '', `${bad.join(' and ')} ${p.noCopy + p.rawNoCopy === 1 ? 'has' : 'have'} no copy anywhere Brackit knows of. After the undo minute, nothing brings ${p.noCopy + p.rawNoCopy === 1 ? 'it' : 'them'} back.`));
+  if (bad.length) body.append(el('p', '', `${bad.join(' and ')} ${p.noCopy + p.rawNoCopy === 1 ? 'has' : 'have'} no copy Brackit can find. After the undo minute, nothing brings ${p.noCopy + p.rawNoCopy === 1 ? 'it' : 'them'} back.`));
   const l = el('label', 'clean-type', `Type ${p.files} to confirm `);
   const input = el('input');
   input.type = 'text';

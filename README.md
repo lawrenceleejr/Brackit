@@ -160,6 +160,11 @@ Every tool is also in the **Menu** (top right) and, on macOS, the menu bar.
   the copy is in your export folders at that moment; if you've moved your
   exports, point it at the new folder (`O` there). RAW files that aren't beside
   a JPEG are left alone.
+- **Apple Photos (Mac app):** press `P` on the picks screen to export there
+  instead of to a folder. macOS asks once; the permission only lets Brackit add
+  pictures, not see or change your library. So Brackit remembers what it sent,
+  but can't tell if it's still there, and cleaning up a day says so. After an
+  update macOS may ask again.
 - **Exports are exact copies.** Only cropped or levelled photos are
   re-encoded (at JPEG quality 95, keeping the camera's metadata and film
   simulation).
