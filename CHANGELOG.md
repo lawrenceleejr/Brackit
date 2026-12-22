@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.2
 
 **Fixes**
 - Photos recovered from a formatted card (by PhotoRec or a recovery app) are
@@ -10,6 +10,12 @@
 - Flipping stays within its budget in Chrome on a busy computer: photos are
   decoded at screen size off the main thread, never in the frame a key
   press waits for.
+- Opening a look in the large view and closing it again could leave that
+  look blank among the three.
+
+**Brackit Lite**
+- The first screen and the list of keys show which build it is: the version
+  and the commit.
 
 ## 0.1.1
 
