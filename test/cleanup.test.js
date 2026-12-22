@@ -131,6 +131,21 @@ test('the plan says what has a copy and what has not, and deletes nothing', asyn
   assert.deepEqual(files(c.root), before);
 });
 
+test('a cropped export counts as a copy only while it is whole', async () => {
+  const c = await makeCard({ exportDays: [] });
+  const name = c.names[1][0];
+  const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xdb, 0, 4, 1, 1]), Buffer.alloc(9000, 5), Buffer.from([0xff, 0xd9])]);
+  const r = await fetch(`${base}/api/export-edited?id=${c.id(name)}&dest=${encodeURIComponent(c.dest)}&w=10&h=10`, { method: 'POST', headers: { 'X-Brackit': '1' }, body: jpeg });
+  assert.equal(r.status, 200);
+  assert.equal((await plan(c, [1])).days[0].saved, 1);
+  const f = path.join(c.dest, name);
+  const { mtime } = fs.statSync(f);
+  fs.truncateSync(f, fs.statSync(f).size - 100);
+  fs.utimesSync(f, mtime, mtime);
+  const d = (await plan(c, [1])).days[0];
+  assert.deepEqual([d.saved, d.gone.length], [0, 1], 'cut short: not a copy');
+});
+
 test('cleaning up deletes just those days, and undo brings every file back', async () => {
   const c = await makeCard();
   const before = files(c.root);

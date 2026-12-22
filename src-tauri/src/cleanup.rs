@@ -106,7 +106,8 @@ fn same_ends(a: &Path, b: &Path, size: u64) -> bool {
 }
 
 fn is_whole_jpeg(f: &Path, size: u64) -> bool {
-    ends(f, size).map_or(false, |(h, t)| h.starts_with(&[0xff, 0xd8]) && t.windows(2).any(|w| w == [0xff, 0xd9]))
+    // (Brackit writes these itself: they end with the end marker)
+    ends(f, size).map_or(false, |(h, t)| h.starts_with(&[0xff, 0xd8]) && t.ends_with(&[0xff, 0xd9]))
 }
 
 /// What cleaning up some days would delete.
