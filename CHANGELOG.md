@@ -10,6 +10,8 @@
 - Flipping stays within its budget in Chrome on a busy computer: photos are
   decoded at screen size off the main thread, never in the frame a key
   press waits for.
+- The first flips after opening a card are as quick as the rest: photos still
+  loading at that moment never got their screen-size copies.
 - Opening a look in the large view and closing it again could leave that
   look blank among the three.
 

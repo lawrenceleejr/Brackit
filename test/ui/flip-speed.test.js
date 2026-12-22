@@ -218,6 +218,9 @@ function assertFast(name, { screens, durations, detail }) {
 
 test('warm card: every arrow press paints within 50 ms, frames already filled', async () => {
   const { page, errors } = await openCard({ settle: 2500 });
+  // ready at screen size before the first press (full previews in the frames
+  // would be decoded again while the press waits)
+  await page.waitForFunction(() => [1, 2, 3, 4].every((d) => S.view[d].photos.every((id) => displayCopy(previewUrl(id), S.view[d], id))), null, { timeout: 10000 });
   const r = await flip(page, { presses: 25, gapMs: 120 });
   assertFast('warm', r);
   assert.ok(r.screens.every((s) => s.filled), 'some frame was empty after a press');

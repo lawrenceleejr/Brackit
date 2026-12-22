@@ -1010,11 +1010,17 @@ function makeDisplayCopy() {
   // where the drawing is done here, only in a quiet moment.
   const since = performance.now() - (S.lastKeyAt || 0);
   if (S.flipping || (OFF_THREAD ? S.keyGap < 80 && since < 100 : since < 300)) return scheduleDisplayCopy(OFF_THREAD ? 100 : 300);
-  while (dispQueue.length) {
-    const { id, set } = dispQueue.shift();
+  for (let i = 0; i < dispQueue.length; ) {
+    const { id, set } = dispQueue[i];
     const url = previewUrl(id);
     const e = imageCache.get(url);
-    if (!e || !e.done || !e.img.naturalWidth || displayCopy(url, set, id)) continue;
+    // still downloading: keep its place (its arrival brings us back here)
+    if (e && !e.done) {
+      i++;
+      continue;
+    }
+    dispQueue.splice(i, 1);
+    if (!e || !e.img.naturalWidth || displayCopy(url, set, id)) continue;
     const { imgMax, lookW, a } = layoutFor(set);
     const w = Math.min(lookW, imgMax * a);
     const cw = Math.max(1, Math.round(w * dpr()));
