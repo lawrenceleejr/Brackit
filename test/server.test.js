@@ -536,3 +536,26 @@ test('embedded greyscale images (an iPhone HDR gain map) are never the preview',
   assert.deepEqual(own.data, fs.readFileSync(path.join(c5, 'IMG_0002.jpeg')), 'no colour preview: the photo itself');
   await api('POST', '/api/open', { path: card }); // back to the main card for the tests after
 });
+
+// A browser opens six connections at once and keeps them open. Each must be
+// answered (tiny_http could leave one waiting for another to close).
+test('connections that arrive together are all answered', async () => {
+  const net = require('net');
+  const port = Number(new URL(base).port);
+  for (let round = 0; round < 60; round++) {
+    const socks = [];
+    const answered = await Promise.all(
+      Array.from({ length: 6 }, () =>
+        new Promise((res) => {
+          const s = net.connect(port, '127.0.0.1', () => s.write(`GET /icon.svg HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n\r\n`));
+          socks.push(s);
+          s.once('data', () => res(true));
+          s.on('error', () => res(false));
+          setTimeout(() => res(false), 2000).unref();
+        })
+      )
+    );
+    socks.forEach((s) => s.destroy());
+    assert.ok(answered.every(Boolean), `round ${round}: ${answered.filter((x) => !x).length} of 6 not answered`);
+  }
+});

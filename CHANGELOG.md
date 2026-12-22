@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.2
 
 **Fixes**
 - Photos recovered from a formatted card (by PhotoRec or a recovery app) are
@@ -10,6 +10,18 @@
 - Flipping stays within its budget in Chrome on a busy computer: photos are
   decoded at screen size off the main thread, never in the frame a key
   press waits for.
+- The window could stay blank, or photos stop loading, now and then: when
+  several requests came at once, one could be left waiting.
+- The first flips after opening a card are as quick as the rest: photos still
+  loading at that moment never got their screen-size copies.
+- The Levels panel keeps its place: it moved a little when its numbers grew,
+  and the points with it.
+- Opening a look in the large view and closing it again could leave that
+  look blank among the three.
+
+**Brackit Lite**
+- The first screen and the list of keys show which build it is: the version
+  and the commit.
 
 ## 0.1.1
 
