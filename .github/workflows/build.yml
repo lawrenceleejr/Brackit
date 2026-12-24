@@ -77,9 +77,7 @@ jobs:
       # hundreds of MB just built are still being written: that would hold up
       # the browser while the first flips are timed
       - run: sync
-      - run: |
-          curl -sSL -o old https://github.com/lawrenceleejr/Brackit/releases/download/v0.2.0/brackit-macOS-AppleSilicon && chmod +x old
-          OLD=$PWD/old node --test test/ui/_cmp.js
+      - run: node --test test/ui/webkit-speed.test.js
 
   app:
     needs: test
