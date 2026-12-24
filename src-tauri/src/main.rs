@@ -5,11 +5,14 @@
 //        [--port 4870] [--no-open]
 #![cfg_attr(all(not(debug_assertions), target_os = "windows"), windows_subsystem = "windows")]
 
+mod cleanup;
 mod jpeg;
 mod library;
 mod server;
 #[cfg(feature = "gui")]
 mod gui;
+#[cfg(all(feature = "gui", target_os = "macos"))]
+mod photos_app;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -42,6 +45,17 @@ fn serve_mode(args: &[String]) {
         .unwrap_or(4870u16);
     let folder = folder_arg(args);
     let app = server::App::new("browser");
+    // for the tests: a folder standing in for Apple Photos
+    if let Some(dir) = std::env::var_os("BRACKIT_TEST_PHOTOS") {
+        let _ = app.photos.set(Box::new(move |p| {
+            let to = std::path::Path::new(&dir);
+            std::fs::copy(&p.file, to.join(&p.name)).map_err(|e| e.to_string())?;
+            if let Some((file, name)) = &p.raw {
+                std::fs::copy(file, to.join(name)).map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        }));
+    }
     let port = server::start(app.clone(), port).expect("could not start server");
     let mut url = format!("http://127.0.0.1:{}/", port);
     if let Some(f) = folder {

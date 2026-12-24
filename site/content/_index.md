@@ -45,6 +45,8 @@ and <kbd>?</kbd> lists them all.
 4. Press **E** to copy your picks to a folder. Optionally the RAW files too.
 
 Afterwards it can delete the looks you didn't pick from the card, and eject it.
+It also marks the days you're likely done with, and can clean them off the card.
+It asks several times first, and shows you every shot that has no copy.
 
 It's quick because it never opens the full photos just to show them. Every
 Fujifilm JPEG already contains a small thumbnail and a screen-sized preview,

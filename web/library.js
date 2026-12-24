@@ -28,14 +28,14 @@ async function openLibrary() {
   if (S.solo) closeSolo();
   LIB.open = true;
   $('#library').hidden = false;
-  $('#lib-path').textContent = homeless(S.dest);
-  $('#lib-path').title = S.dest;
+  $('#lib-path').textContent = homeless(folderDest());
+  $('#lib-path').title = folderDest();
   $('#lib-summary').textContent = 'Reading the folder…';
   $('#lib-grid').replaceChildren();
   $('#lib-folders').replaceChildren();
   $('#lib-detail').replaceChildren();
   try {
-    LIB.data = await api('POST', '/api/out/open', { path: S.dest });
+    LIB.data = await api('POST', '/api/out/open', { path: folderDest() });
   } catch (e) {
     LIB.data = null;
     $('#lib-summary').textContent = '';
@@ -60,7 +60,7 @@ function closeLibrary() {
 }
 
 async function chooseLibraryFolder() {
-  const p = await chooseFolder('Show the library of…', S.dest);
+  const p = await chooseFolder('Show the library of…', folderDest());
   if (!p) return;
   S.dest = p;
   openLibrary();
@@ -142,7 +142,7 @@ function renderLibFolders(all) {
     const depth = k ? k.split('/').length : 0;
     const b = el('button', 'lib-folder' + ((LIB.filter.folder || '') === k ? ' on' : ''));
     b.style.paddingLeft = `${8 + depth * 12}px`;
-    b.append(el('span', '', k ? k.split('/').pop() : S.dest.split(/[\\/]/).filter(Boolean).pop() || '/'), el('span', 'n', fmtN(counts.get(k))));
+    b.append(el('span', '', k ? k.split('/').pop() : folderDest().split(/[\\/]/).filter(Boolean).pop() || '/'), el('span', 'n', fmtN(counts.get(k))));
     b.onclick = () => {
       LIB.filter.folder = k || null;
       LIB.cursor = 0;

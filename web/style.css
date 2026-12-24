@@ -203,9 +203,10 @@ body.fs .look .caption { opacity: .75; }
 .look.video video { max-width: 100%; max-height: var(--img-max); display: block; outline: none; background: #000; }
 .look.video.flagged video { box-shadow: 0 0 0 2px var(--accent); }
 .caption .edited { color: var(--muted); font-size: 10px; letter-spacing: .08em; text-transform: uppercase; }
+/* a frame whose picture isn't there yet */
+.blank { background: #151513; max-width: 100%; }
 .look .frame canvas { max-width: 100%; max-height: var(--img-max); display: block; }
-.look .frame canvas.lowres { filter: blur(0.5px); }
-.look.flagged .frame canvas { box-shadow: 0 0 0 2px var(--accent); }
+.look.flagged .frame .blank, .look.flagged .frame canvas { box-shadow: 0 0 0 2px var(--accent); }
 .tile .thumb canvas, .tile .thumb video { max-width: 100%; max-height: 100%; display: block; }
 .tile .badge { position: absolute; left: 6px; top: 6px; font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--ink); background: rgba(0,0,0,.55); padding: 1px 5px; border-radius: 2px; }
 
@@ -299,6 +300,46 @@ body.fs .look .caption { opacity: .75; }
 #survey-status { margin-left: auto; }
 #survey-open { margin-left: 0; }
 #survey-chart .band { fill: rgba(233, 230, 223, 0.06); }
+/* exported part of each day, and the days done with */
+#survey-chart .exp { fill: var(--accent); pointer-events: none; }
+#survey-chart circle { fill: none; stroke: var(--muted); stroke-width: 1; }
+#survey-chart circle.done { fill: var(--muted); }
+#survey-days { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 18px; margin-top: 12px; min-height: 18px; }
+#days-legend i { display: inline-block; width: 6px; height: 6px; margin: 0 6px 1px 0; border-radius: 3px; }
+#days-legend i:not(:first-child) { margin-left: 16px; }
+#days-legend .mark-exported { background: var(--accent); border-radius: 0; }
+#days-legend .mark-likely { border: 1px solid var(--muted); }
+#days-legend .mark-done { background: var(--muted); }
+#clean-open { margin-left: auto; }
+
+/* ---------- cleaning done days off the card ---------- */
+#cleanup { position: fixed; inset: var(--bar-h) 0 0; display: grid; place-items: center; }
+.clean-inner { display: flex; flex-direction: column; max-height: calc(100vh - var(--bar-h) - 32px); }
+#clean-body { overflow-y: auto; font-size: 13px; padding-bottom: 20px; }
+#clean-body h3 { font-weight: 400; font-size: 13px; margin: 22px 0 8px; }
+.clean-lede { font-size: 15px; margin: 0 0 18px; }
+.clean-table { border-collapse: collapse; width: 100%; }
+.clean-table th { font-weight: 400; color: var(--muted); font-size: 11px; text-align: right; padding: 0 0 6px 16px; border-bottom: 1px solid var(--hair); }
+.clean-table th:nth-child(2) { text-align: left; }
+.clean-table th:first-child, .clean-table td:first-child { padding-left: 4px; width: 22px; }
+.clean-table td { padding: 7px 0 7px 16px; }
+.clean-table .day { white-space: nowrap; }
+.clean-table .num { text-align: right; color: var(--muted); }
+.clean-table .bad { color: var(--ink); }
+.clean-table .none { color: var(--faint); }
+.clean-table tr[data-day] { cursor: pointer; }
+.clean-table tr.at td { background: rgba(233, 230, 223, 0.05); }
+.clean-table tr.off { opacity: .55; }
+.clean-table input, .clean-ack input { accent-color: var(--ink); vertical-align: -2px; margin: 0; }
+.clean-where { margin: 16px 0 0; }
+.clean-grid { display: flex; flex-wrap: wrap; gap: 4px; }
+.clean-grid img, .clean-video { height: 72px; min-width: 48px; background: var(--hair); }
+.clean-video { width: 108px; display: grid; place-items: center; color: var(--muted); font-size: 11px; }
+.clean-ack { display: block; margin-top: 24px; }
+.clean-ack input { margin-right: 8px; }
+.clean-type input { font: inherit; width: 90px; margin-left: 8px; background: transparent; color: var(--ink); border: 0; border-bottom: 1px solid var(--muted); outline: 0; padding: 4px 2px; }
+#clean-status { margin-left: auto; }
+.btn.danger { border-color: var(--ink); background: var(--ink); color: var(--bg); }
 
 /* 2 + 1: two looks on top, the third centred below */
 #stage.g21 { flex-wrap: wrap; align-content: center; row-gap: var(--gap); }
@@ -479,7 +520,6 @@ body.loupe-on .look .frame, body.loupe-on #solo-frame, body.loupe-on #lib-view-f
 .crop-view .crop-frame { position: absolute; }
 .crop-view .crop-frame img { position: absolute; inset: 0; width: 100% !important; height: 100% !important; max-width: none !important; max-height: none !important; transform-origin: 50% 50%; opacity: 1; }
 .look.flagged .frame .crop-view { box-shadow: 0 0 0 2px var(--accent); }
-.crop-view.lowres { filter: blur(0.5px); }
 
 /* ---------- keys: every button shows its key, quietly ---------- */
 kbd {

@@ -55,6 +55,24 @@ jobs:
       - run: npm run build:cli
       - run: npm run test:ui
 
+  # the Mac app's engine, on a Mac: every flip within 50 ms
+  webkit-mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - run: npx playwright install chromium webkit
+      - run: npm run build:cli
+      - run: node --test test/ui/webkit-speed.test.js
+
   app:
     needs: test
     strategy:

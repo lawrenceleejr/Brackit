@@ -45,6 +45,9 @@ pub fn run(open: Option<String>) {
                 }
             }));
 
+            #[cfg(target_os = "macos")]
+            let _ = srv.photos.set(Box::new(crate::photos_app::add));
+
             let port = server::start(srv.clone(), 0)?;
             let mut url = format!("http://127.0.0.1:{}/?shell=tauri", port);
             if let Some(f) = &open {
@@ -90,7 +93,14 @@ fn build_menu<R: tauri::Runtime>(h: &tauri::AppHandle<R>) -> tauri::Result<tauri
                 h,
                 "Card",
                 true,
-                &[&item("open", "Choose Folder, Dates or Card…   O")?, &item("eject", "Eject Card   ⌘E")?],
+                &[
+                    &item("open", "Choose Folder, Dates or Card…   O")?,
+                    &P::separator(h)?,
+                    &item("daydone", "Mark Day Done / Not Done   D")?,
+                    &item("cleanup", "Clean Up Done Days…   X")?,
+                    &P::separator(h)?,
+                    &item("eject", "Eject Card   ⌘E")?,
+                ],
             )?,
             &Submenu::with_items(h, "Edit", true, &[&P::cut(h, None)?, &P::copy(h, None)?, &P::paste(h, None)?, &P::select_all(h, None)?])?,
             &Submenu::with_items(
@@ -131,7 +141,7 @@ fn build_menu<R: tauri::Runtime>(h: &tauri::AppHandle<R>) -> tauri::Result<tauri
                 ],
             )?,
             &Submenu::with_items(h, "Library", true, &[&item("library", "Library of the Export Folder   L")?])?,
-            &Submenu::with_items(h, "Export", true, &[&item("staged", "Show Picks   S")?, &item("export", "Export Picks   E")?])?,
+            &Submenu::with_items(h, "Export", true, &[&item("staged", "Show Picks   S")?, &item("export", "Export Picks   E")?, &P::separator(h)?, &item("tophotos", "Export to Apple Photos   P")?])?,
             &Submenu::with_items(h, "Window", true, &[&P::minimize(h, None)?, &P::close_window(h, None)?])?,
             &Submenu::with_items(h, "Help", true, &[&item("keys", "Keyboard Shortcuts   ?")?])?,
         ],
