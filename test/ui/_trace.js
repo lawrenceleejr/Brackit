@@ -218,11 +218,12 @@ function assertFast(name, { screens, durations, detail }) {
 }
 
 
-function summary(file, dur) {
+function summary(file, keys) {
+  const slow = keys.find((k) => k.duration > 40); const dur = slow.duration;
   const ev = JSON.parse(fs.readFileSync(file)).traceEvents;
   const th = {}, pr = {};
   for (const e of ev) if (e.ph === 'M') e.name === 'thread_name' ? (th[e.pid + '/' + e.tid] = e.args.name) : e.name === 'process_name' && (pr[e.pid] = e.args.name);
-  const key = ev.filter((e) => e.name === 'EventDispatch' && e.args.data && e.args.data.type === 'keydown').sort((a, b) => a.ts - b.ts)[0];
+  const key = ev.filter((e) => e.name === 'EventDispatch' && e.args.data && e.args.data.type === 'keydown').sort((a, b) => Math.abs(a.dur / 1000 - (slow.procEnd - slow.procStart)) - Math.abs(b.dur / 1000 - (slow.procEnd - slow.procStart)))[0];
   if (!key) return console.log('   no keydown in trace');
   const t0 = key.ts, t1 = t0 + dur * 1000;
   const by = {};
@@ -238,18 +239,17 @@ function summary(file, dur) {
   const marks = ev.filter((e) => e.ts >= t0 && e.ts <= t1 && /^(Display::DrawAndSwap|ActivateLayerTree|ProxyMain::BeginMainFrame|EarlyOut_NoDamage|DrawFrame)$/.test(e.name)).map((e) => `${Math.round((e.ts - t0) / 1000)} ${e.name.replace('ProxyMain::', '')}`);
   console.log('   frames: ' + marks.slice(0, 24).join(', '));
 }
+
 test('probe', async () => {
-  for (let n = 0; n < 10; n++) {
-    const b = await chromium.launch();
-    const keep = browser; browser = b;
-    const { page } = await openCard({ settle: 2500 });
-    const f = path.join(tmp, `t${n}.json`);
-    await b.startTracing(page, { path: f, categories: ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'cc', 'gpu', 'viz', 'blink', 'toplevel', 'v8', 'disabled-by-default-v8.gc', 'base'] });
-    const r = await flip(page, { presses: 4, gapMs: 120 });
-    await b.stopTracing();
-    const l = r.detail.keys.map((k) => k.duration);
-    console.log(`  open ${n}: ${l.join(' ')} · copies ${await page.evaluate(() => DISP.size)}`);
-    if (Math.max(0, ...l) > 40) summary(f, Math.max(...l));
-    await b.close(); browser = keep;
-  }
+  const os2 = require('os');
+  console.log('  load ' + os2.loadavg()[0].toFixed(1) + ' dirty ' + (/Dirty:\s+(\d+)/.exec(fs.readFileSync('/proc/meminfo', 'utf8')) || [])[1] + ' kB');
+  const { page } = await openCard({ settle: 2500 });
+  await page.waitForFunction(() => [1, 2, 3, 4].every((d) => S.view[d].photos.every((id) => displayCopy(previewUrl(id), S.view[d], id))), null, { timeout: 10000 });
+  const f = path.join(tmp, 't.json');
+  await browser.startTracing(page, { path: f, categories: ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'cc', 'gpu', 'viz', 'blink', 'toplevel', 'v8', 'disabled-by-default-v8.gc', 'base'] });
+  const r = await flip(page, { presses: 25, gapMs: 120 });
+  await browser.stopTracing();
+  const l = r.detail.keys.map((k) => k.duration);
+  console.log(`  presses: ${l.join(' ')} · copies ${await page.evaluate(() => DISP.size)}`);
+  if (Math.max(0, ...l) > 40) summary(f, r.detail.keys);
 });
