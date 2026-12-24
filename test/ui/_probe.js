@@ -131,19 +131,13 @@ const press = (page, key, presses, gap) =>
 
 test('probe', async () => {
   const variants = {
-    'as is': () => {},
-    'as is, again': () => {},
-    'workers warmed up': async () => { startMakers(); await new Promise((r) => setTimeout(r, 1200)); },
-    'warm: real picture + canvas shown': async () => {
-      const c = document.createElement('canvas'); c.width = c.height = 64; c.getContext('2d').fillRect(0, 0, 64, 64);
-      const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg'));
-      const img = new Image(); await new Promise((r) => { img.onload = r; img.src = URL.createObjectURL(blob); });
-      BLOB_OF.set(img, blob); const k = await picture(img, null, { b: 1, g: 1, w: 250 }, 32); k.style.cssText = 'position:fixed;left:0;top:0;width:2px'; document.body.append(k); await new Promise((r) => setTimeout(r, 1000)); k.remove();
-    },
-    'no pictures made': () => { picture = async () => null; },
-    'no thumbnails': () => { thumbImage = async () => null; decodeThumbWindow = () => {}; },
-    'no preloading': () => { const f = preloadAround; preloadAround = () => {}; },
-    'one worker': () => { Object.defineProperty(navigator, 'hardwareConcurrency', { value: 3 }); },
+    'spread': () => {},
+    'spread, again': () => {},
+    'spread, urls in worker': () => { const m = new Worker(URL.createObjectURL(new Blob([URL_MAKER]))); let n = 0; const w = new Map(); m.onmessage = (e) => { w.get(e.data.n)(e.data.urls); }; blobUrls = (blobs) => new Promise((r) => { w.set(++n, r); m.postMessage({ n, blobs }); }); },
+    'spread, warm workers': async () => { startMakers(); await new Promise((r) => setTimeout(r, 1200)); },
+    'spread, one preview at a time': () => { LANE.preview = 1; },
+    'spread, warm, one at a time': async () => { LANE.preview = 1; startMakers(); await new Promise((r) => setTimeout(r, 1200)); },
+    'spread, third time': () => {},
   };
   for (const [name, f] of Object.entries(variants)) {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });

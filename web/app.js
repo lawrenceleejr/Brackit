@@ -783,13 +783,29 @@ function scheduleThumbs() {
   decodeThumbWindow();
 }
 
-// keep the next few dozen decoded so placeholders appear synchronously
+// Keep the next few dozen decoded, so stand-ins appear in the key press.
+// Nearest first and a few at a time: all at once they'd hold up the page for
+// a third of a second just after a card opens.
+const TH_SLICE = 6;
+let thDecoding = false;
 function decodeThumbWindow() {
-  if (!S.lib) return;
-  for (let d = -3; d <= TH_DECODE_AHEAD; d++) {
-    const set = S.view[S.idx + d];
-    if (set && set.kind !== 'video') for (const id of set.photos) if (TH.url.has(id) && !TH.img.has(id)) thumbImage(id);
-  }
+  if (thDecoding) return;
+  thDecoding = true;
+  setTimeout(() => {
+    thDecoding = false;
+    if (!S.lib) return;
+    let n = 0;
+    for (let d = 0; d <= TH_DECODE_AHEAD; d++)
+      for (const k of d && d <= 3 ? [d, -d] : [d]) {
+        const set = S.view[S.idx + k];
+        if (!set || set.kind === 'video') continue;
+        for (const id of set.photos) {
+          if (!TH.url.has(id) || TH.img.has(id)) continue;
+          if (n++ >= TH_SLICE) return decodeThumbWindow();
+          thumbImage(id);
+        }
+      }
+  }, 8);
 }
 
 function pumpThumbs() {
