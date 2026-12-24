@@ -711,11 +711,34 @@ function drop(e) {
 
 const lanes = { thumb: 0, preview: 0 }; // background requests in flight
 
+// Is the screen keeping up? Each press is timed until its frame is drawn. After
+// a late one, nothing is fetched or made ahead until the keys pause, or a
+// press is on time again: whatever holds up the drawing, it isn't us.
+let lag = 0;
+let lagTimer = 0;
+function watchLag(at) {
+  afterPaint().then(() => {
+    lag = performance.now() - at;
+    clearTimeout(lagTimer);
+    lagTimer = setTimeout(goOn, behind() ? 320 : 0);
+  });
+}
+const behind = () => lag > 40 && quietFor() < 300;
+function goOn() {
+  if (behind()) return (lagTimer = setTimeout(goOn, 100));
+  pump();
+  if (dispQueue.length) scheduleDisplayCopy();
+}
+// A card just opened: the page, its workers and the drawing all start at once.
+const justOpened = () => performance.now() - openedAt < 1000;
+
 function startable(e) {
   if (inflight >= MAX_INFLIGHT) return false;
   if (e.priority < 1 || e.kind === 'full') return true; // on screen: always
   // (fewer at a time while keys are coming: drawing needs the processor more)
-  return lanes[e.kind] < (e.kind === 'preview' && quietFor() < 400 ? 1 : LANE[e.kind]);
+  if (e.kind !== 'preview') return lanes[e.kind] < LANE[e.kind];
+  if (behind()) return false;
+  return lanes.preview < (quietFor() < 400 || justOpened() ? 1 : LANE.preview);
 }
 
 function pump() {
@@ -1160,13 +1183,13 @@ function sharpCopy(img, set, id, still, first) {
 
 // Make the copies ahead, nearest first: one at a time while you're flipping
 // or have just opened a card (drawing needs the processor more), else two.
-const copiesAtOnce = () => (OFF_THREAD && quietFor() > 500 && performance.now() - openedAt > 1000 ? 2 : 1);
+const copiesAtOnce = () => (OFF_THREAD && quietFor() > 500 && !justOpened() ? 2 : 1);
 let openedAt = 0;
 let copying = 0;
 function makeDisplayCopy() {
   dispScheduled = false;
   // not while keys come in a burst (held, or tapped faster than every 80 ms)
-  if (S.flipping || (S.keyGap < 80 && quietFor() < 100)) return scheduleDisplayCopy(100);
+  if (S.flipping || behind() || (S.keyGap < 80 && quietFor() < 100)) return scheduleDisplayCopy(100);
   for (let i = 0; i < dispQueue.length && copying < copiesAtOnce(); ) {
     const { id, set } = dispQueue[i];
     const url = previewUrl(id);
@@ -1802,6 +1825,7 @@ function go(delta) {
   const now = performance.now();
   S.keyGap = now - (S.lastKeyAt || -1e9); // short: keys coming in a burst
   S.lastKeyAt = now;
+  watchLag(now);
   // a single press renders right now (no waiting for the next frame); held-key
   // repeats are coalesced to one render per frame
   if (!S.flipping && !renderPending) render();
