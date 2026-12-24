@@ -31,11 +31,18 @@ Anything slower feels sluggish.
   rendering, image loading, layout, keyboard handling or CSS that affects
   the viewer.** If it fails, fix the regression rather than raising the
   budget.
-- How the budget is met: renders are coalesced to one per frame; the
-  current set never waits for downloads (header-thumbnail placeholders,
-  fetched in batches and kept decoded ahead); previews are prefetched,
-  decoded and redrawn at display size in idle time; nothing heavy runs in
-  the keydown path.
+- **The Mac app is WebKit, not Chromium.** `test/ui/webkit-speed.test.js` times
+  presses there, from the moment the key goes down; the budget is enforced on
+  a Mac (CI job `webkit-mac`, up to three tries per scenario because those
+  machines are shared). Elsewhere it checks what a press puts on screen.
+- How the budget is met: **a key press only puts ready pictures on screen**:
+  the display-size copy (`displayCopy`, `bigReady`), else the header thumbnail,
+  else an empty frame (`.blank`). Never a preview or original `<img>`, which
+  would be decoded while the press waits. Sharp pictures are made by
+  `picture()` on workers (decode, crop, scale, levels), what's on screen first,
+  and swapped in when done. Thumbnails are decoded ahead a few at a time.
+  Renders are coalesced to one per frame while a key is held (`holdFlip`;
+  every key in `FLIP_KEYS` must also end it).
 
 ## Layout
 
@@ -83,9 +90,8 @@ Anything slower feels sluggish.
   export. Change edits with `setEdit` so one never wipes the other.
 - **Levels on screen are pixels made ahead, never a filter while flipping**
   (in software rendering a CSS/SVG filter on a big picture blows the 50 ms
-  budget): `levelledThumb` / `levelledSmall` (tiny, in the key press),
-  `levelledCopy` (display size: idle time, or right after the paint) and
-  `levelledLater` (the large view, a slice at a time). Such canvases carry
+  budget): `levelledThumb` (tiny, in the key press), everything sharp by
+  `picture()` on a worker. Such canvases carry
   `data-baked` so histogram, clipping and loupe don't apply levels twice.
   While dragging in the Levels panel the photo is a WebGL canvas
   (`levelsGL`: the table as a 256×1 texture), updated at most once a frame

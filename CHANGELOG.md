@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+**Flipping**
+- Every press of a flip key shows something at once, in the Mac app too: the
+  sharp picture if it's ready, else a small one, and the sharp one follows. A
+  press used to wait while three photos were decoded, for up to a second just
+  after opening a card. Decoding, cropping and levels now run in the
+  background.
+- Holding `j`, `k`, `↑` or `↓` and letting go left Brackit thinking the key was
+  still held, and flipping stayed slow until you used `←` or `→`.
+
 **Days done with**
 - On the card screen, each day's bar shows how much of it was exported, and
   days you're likely done with are marked: something was exported, no pick is
