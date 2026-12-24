@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 **Flipping**
 - Every press of a flip key shows something at once, in the Mac app too: the

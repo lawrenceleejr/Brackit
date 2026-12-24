@@ -199,7 +199,8 @@ function explain(name, detail) {
   const r = (x) => Math.round(x);
   for (const k of detail.keys.filter((k) => k.duration > BUDGET_MS)) {
     const end = k.start + k.duration;
-    console.log(`  ${name} slow press: ${r(k.duration)} ms = wait ${r(k.procStart - k.start)} + handler ${r(k.procEnd - k.procStart)} + to paint ${r(end - k.procEnd)}`);
+    const at = detail.keys.length ? k.start - detail.keys[0].start : 0; // since the first press slow enough to be reported
+    console.log(`  ${name} slow press, +${r(at)} ms: ${r(k.duration)} ms = wait ${r(k.procStart - k.start)} + handler ${r(k.procEnd - k.procStart)} + to paint ${r(end - k.procEnd)}`);
     for (const f of detail.frames.filter((f) => f.start < end && f.start + f.duration > k.start - 100)) {
       console.log(`    frame @${r(f.start - k.start)} ms: ${r(f.duration)} ms, blocking ${r(f.blocking)}, render @${r(f.render - f.start)}, layout @${r(f.layout - f.start)}`);
       for (const s of f.scripts) console.log(`      ${r(s.duration)} ms @${r(s.start - k.start)}: ${s.invoker} ${s.fn || ''} ${s.at} (forced layout ${r(s.layout)})`);
