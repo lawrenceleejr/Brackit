@@ -34,7 +34,8 @@ Anything slower feels sluggish.
 - **The Mac app is WebKit, not Chromium.** `test/ui/webkit-speed.test.js` times
   presses there, from the moment the key goes down; the budget is enforced on
   a Mac (CI job `webkit-mac`, up to three tries per scenario because those
-  machines are shared). Elsewhere it checks what a press puts on screen.
+  machines are shared), from one second after a card opens: until then it may
+  be getting ready, and the time is only reported. Elsewhere it checks what a press puts on screen.
 - How the budget is met: **a key press only puts ready pictures on screen**:
   the display-size copy (`displayCopy`, `bigReady`), else the header thumbnail,
   else an empty frame (`.blank`). Never a preview or original `<img>`, which
