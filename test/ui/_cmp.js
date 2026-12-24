@@ -132,9 +132,9 @@ const press = (page, key, presses, gap) =>
 test('compare', async () => {
   await browser.close(); server.kill();
   const bins = { old: process.env.OLD, new: BIN };
-  const all = { old: [], new: [] };
-  for (let n = 0; n < 8; n++)
-    for (const v of n % 2 ? ['new', 'old'] : ['old', 'new']) {
+  const all = { control: [], 'control, idle': [], old: [], new: [], 'new, after 3 s': [] }; bins.control = bins['control, idle'] = bins['new, after 3 s'] = BIN; const firsts = {};
+  for (let n = 0; n < 6; n++)
+    for (const v of n % 2 ? Object.keys(all) : Object.keys(all).reverse()) {
       const srv = spawn(bins[v], ['--serve', '--no-open', '--port', '0'], { env: { ...process.env, HOME: tmp, USERPROFILE: tmp } });
       const b = await new Promise((r) => { let o = ''; srv.stdout.on('data', (d) => { o += d; const m = o.match(/http:\/\/127\.0\.0\.1:\d+/); if (m) r(m[0]); }); });
       const w = await webkit.launch();
@@ -145,14 +145,17 @@ test('compare', async () => {
       await page.keyboard.press('Enter');
       await page.waitForSelector('#viewer:not([hidden])');
       await page.evaluate(() => ((S.idx = 0), render()));
-      await page.waitForTimeout(250);
-      const ms = (await press(page, 'j', 12, 200)).map((x) => Math.round(x[2]));
+      await page.waitForTimeout(v === 'new, after 3 s' || v === 'control, idle' ? 3000 : 250);
+      // control: the same page with everything loading, but a press changes only the counter
+      if (v.startsWith('control')) await page.evaluate(() => { let k = 0; go = () => { $('#counter').textContent = ++k; }; });
+      const got = await press(page, 'j', 12, 200);
+      (firsts[v] ||= []).push(got[0].slice(0, 3).map(Math.round).join('/'));
+      const ms = got.map((x) => Math.round(x[2]));
       all[v].push(ms);
-      console.log(`  ${v} ${n}: ${ms.join(' ')}`);
       await w.close(); srv.kill();
     }
-  for (const v of ['old', 'new']) {
+  for (const v of Object.keys(all)) {
     const l = all[v].flat().sort((a, b) => a - b);
-    console.log(`  == ${v}: median ${l[l.length >> 1]}, over 50 ms ${l.filter((x) => x > 50).length} of ${l.length}, runs with a late press ${all[v].filter((m) => Math.max(...m) > 50).length} of ${all[v].length}, worst per run ${all[v].map((m) => Math.max(...m)).join(' ')}`);
+    console.log(`  == ${v}: median ${l[l.length >> 1]}, over 50 ms ${l.filter((x) => x > 50).length} of ${l.length}, runs with a late press ${all[v].filter((m) => Math.max(...m) > 50).length} of ${all[v].length}, worst per run ${all[v].map((m) => Math.max(...m)).join(' ')} · first press waited/handling/total ${firsts[v].join(' ')}`);
   }
 });
