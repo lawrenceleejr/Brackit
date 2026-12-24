@@ -53,6 +53,9 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium webkit
       - run: npm run build:cli
+      # hundreds of MB just built are still being written: that would hold up
+      # the browser while the first flips are timed
+      - run: sync
       - run: npm run test:ui
 
   # the Mac app's engine, on a Mac: every flip within 50 ms
@@ -71,6 +74,9 @@ jobs:
       - run: npm ci
       - run: npx playwright install chromium webkit
       - run: npm run build:cli
+      # hundreds of MB just built are still being written: that would hold up
+      # the browser while the first flips are timed
+      - run: sync
       - run: node --test test/ui/webkit-speed.test.js
 
   app:
