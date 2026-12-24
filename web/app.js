@@ -682,6 +682,25 @@ function freeUrl(u) {
   else URL.revokeObjectURL(u);
 }
 
+// The <img> of an entry whose Blob has arrived, loaded (not decoded).
+const ENTRY_OF = new WeakMap(); // <img> -> its entry
+async function ensureLoaded(img) {
+  const e = ENTRY_OF.get(img);
+  if (!e || !BLOB_OF.has(img)) return img;
+  e.loading = e.loading || (async () => {
+    const [url] = await blobUrls([BLOB_OF.get(img)]);
+    e.objectUrl = url;
+    await new Promise((done) => {
+      img.onload = img.onerror = done;
+      img.src = url;
+    });
+    if (e.dropped) setTimeout(() => freeUrl(url), 60000); // (still in use somewhere)
+  })();
+  await e.loading;
+  return img;
+}
+const loadImage = (url, priority) => getImage(url, priority).promise.then(ensureLoaded);
+
 function drop(e) {
   e.dropped = true;
   if (e.ctrl && !e.done) e.ctrl.abort();
@@ -695,7 +714,8 @@ const lanes = { thumb: 0, preview: 0 }; // background requests in flight
 function startable(e) {
   if (inflight >= MAX_INFLIGHT) return false;
   if (e.priority < 1 || e.kind === 'full') return true; // on screen: always
-  return lanes[e.kind] < LANE[e.kind];
+  // (fewer at a time while keys are coming: drawing needs the processor more)
+  return lanes[e.kind] < (e.kind === 'preview' && quietFor() < 400 ? 1 : LANE[e.kind]);
 }
 
 function pump() {
@@ -714,19 +734,13 @@ function pump() {
     inflight++;
     fetch(e.url, { signal: e.ctrl.signal })
       .then((r) => (r.ok ? r.blob() : Promise.reject(new Error(r.status))))
-      .then(async (blob) => {
-        const [url] = await blobUrls([blob]);
-        if (e.dropped) {
-          freeUrl(url);
-          throw new DOMException('no longer wanted', 'AbortError');
-        }
-        e.objectUrl = url;
+      .then((blob) => {
+        if (e.dropped) throw new DOMException('no longer wanted', 'AbortError');
+        // The Blob is all the workers need. The <img> is only loaded when one
+        // is really wanted (loadImage), except where there are no workers.
         BLOB_OF.set(e.img, blob);
-        // Loaded, not decoded: what's shown is made from the Blob on a worker.
-        // (Without workers it's decoded here, so drawing it later is quicker.)
-        const loaded = new Promise((done) => (e.img.onload = e.img.onerror = done));
-        e.img.src = e.objectUrl;
-        return OFF_THREAD ? loaded : e.img.decode().catch(() => {});
+        ENTRY_OF.set(e.img, e);
+        if (!OFF_THREAD) return ensureLoaded(e.img).then(() => e.img.decode().catch(() => {}));
       })
       .then(
         () => {
@@ -922,10 +936,10 @@ const BLOB_OF = new WeakMap(); // <img> -> the Blob it was loaded from
 const MAKER = `${coverScale}
 ${drawEdited}
 self.onmessage = async ({ data }) => {
-  const { n, blob, W, H, edit, lut, w } = data;
+  const { n, blob, wide, edit, lut, w } = data;
   try {
     const full = await createImageBitmap(blob, { imageOrientation: 'from-image' });
-    if (W !== H && full.width > full.height !== W > H) throw new Error('turned'); // orientation ignored
+    if (wide != null && full.width !== full.height && full.width > full.height !== wide) throw new Error('turned'); // orientation ignored
     const e = edit || { angle: 0, crop: { x: 0, y: 0, w: 1, h: 1 } };
     const cw = e.crop.w * full.width;
     const k = w ? Math.min(1, w / cw) : 1;
@@ -1012,21 +1026,26 @@ async function settled(still) {
   while (still() && S.keyGap < 120 && quietFor() < 120) await new Promise((r) => setTimeout(r, 30));
   return still();
 }
+// For a photo the camera marked as turned: is it wider than high once turned?
+// (To notice an engine that ignores the mark.)
+function wideOf(img) {
+  const e = ENTRY_OF.get(img);
+  const p = e && S.lib && S.lib.photos[(/\/api\/img\/([^?]+)/.exec(e.url) || [])[1]];
+  return p && p.orientation >= 5 && p.width && p.height && p.width !== p.height ? p.height > p.width : null;
+}
 /* The picture of `img` at most `maxWidth` device pixels wide (0: every
    pixel), with its crop and levels, as a canvas. `still()` says whether it's
    still wanted; null if not. `first`: it's for what's on screen now. */
 async function picture(img, edit, lv, maxWidth, still = () => true, first = false) {
-  const W = srcW(img);
-  const H = srcH(img);
   const blob = BLOB_OF.get(img);
-  if (!W || !H) return null;
+  if (!blob) return null;
   let c = null;
   if (OFF_THREAD && blob) {
     if (!makers) startMakers();
     const bmp = await new Promise((resolve) => {
       if (!OFF_THREAD) return resolve(null);
       const plain = edit && { angle: edit.angle, crop: { ...edit.crop } };
-      makeJobs.push({ first, still, resolve, data: { n: ++makeN, blob, W, H, edit: plain || null, lut: lv ? levelsLut(lv) : null, w: maxWidth } });
+      makeJobs.push({ first, still, resolve, data: { n: ++makeN, blob, wide: wideOf(img), edit: plain || null, lut: lv ? levelsLut(lv) : null, w: maxWidth } });
       nextJob();
     });
     if (bmp) {
@@ -1041,8 +1060,9 @@ async function picture(img, edit, lv, maxWidth, still = () => true, first = fals
     // for a while, one after the other
     const mine = (picture.turn || Promise.resolve()).then(async () => {
       while (still() && (S.flipping || quietFor() < (first ? 250 : 700))) await new Promise((r) => setTimeout(r, 80));
+      await ensureLoaded(img);
       await afterPaint();
-      return still() ? bakeLevels(renderEdited(img, edit || IDENTITY, maxWidth), lv) : null;
+      return still() && img.naturalWidth ? bakeLevels(renderEdited(img, edit || IDENTITY, maxWidth), lv) : null;
     });
     picture.turn = mine.catch(() => null);
     c = await picture.turn;
@@ -1157,7 +1177,7 @@ function makeDisplayCopy() {
       continue;
     }
     dispQueue.splice(i, 1);
-    if (!e || !e.img.naturalWidth || displayCopy(url, set, id)) continue;
+    if (!e || !BLOB_OF.has(e.img) || displayCopy(url, set, id)) continue;
     copying++;
     const wanted = () => !S.flipping && Math.abs(S.view.indexOf(set) - S.idx) <= AHEAD;
     sharpCopy(e.img, set, id, wanted, false).then(() => {
@@ -2281,10 +2301,10 @@ function renderSolo() {
     () => {
       if (token !== soloToken) return;
       getImage(fullUrl(id), -1).promise.then((full) => {
-        if (token !== soloToken || !full.naturalWidth) return;
+        if (token !== soloToken || !BLOB_OF.has(full)) return;
         if (S.solo.zoom && !edit && !lv) {
           // every pixel, as the camera made it
-          return full.decode().then(() => alive() && show(full, 'full'), () => {});
+          return ensureLoaded(full).then(() => full.decode()).then(() => alive() && show(full, 'full'), () => {});
         }
         picture(full, edit, lv, S.solo.zoom ? 0 : fitWidth(), alive, true).then((c) => c && alive() && show(c, 'full'));
       });
@@ -2440,7 +2460,7 @@ function openEditor(pos) {
   $('#editor').hidden = false;
   $('#angle').value = existing.angle;
   setAspectUi(S.editor.aspect);
-  getImage(previewUrl(p.id)).promise.then((img) => {
+  loadImage(previewUrl(p.id)).then((img) => {
     if (!S.editor) return;
     S.editor.img = img;
     layoutEditor();
@@ -3024,7 +3044,7 @@ function openLevels(pos) {
   drawLevels();
   renderSolo(); // the picture without its kept levels (under the live filter until the GPU copy is up)
   const lv = LV;
-  getImage(previewUrl(p.id), 0).promise.then((img) => {
+  loadImage(previewUrl(p.id), 0).then((img) => {
     if (LV !== lv || !img || !img.naturalWidth) return;
     // the preview as cropped, at most 2048 px: what you adjust, on the GPU
     const src = renderEdited(img, cropOf(p) || IDENTITY, 2048);
