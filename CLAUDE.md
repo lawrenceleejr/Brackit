@@ -33,7 +33,7 @@ Anything slower feels sluggish.
   budget.
 - **The Mac app is WebKit, not Chromium.** `test/ui/webkit-speed.test.js` times
   presses there, from the moment the key goes down; the budget is enforced on
-  a Mac (CI job `webkit-mac`, up to three tries per scenario because those
+  a Mac (CI job `webkit-mac`, up to five tries per scenario because those
   machines are shared), once a card just opened is ready (everything ahead
   loaded and made). Until then the time is only reported, and so is how long
   getting ready took. Elsewhere it checks what a press puts on screen.

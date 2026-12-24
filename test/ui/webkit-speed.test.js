@@ -129,11 +129,11 @@ const press = (page, key, presses, gap) =>
   );
 
 const slow = [];
-// Up to three tries: on CI's small shared Macs another job can take the
+// Up to five tries: on CI's small shared Macs another job can take the
 // processor for a moment. Something slow in Brackit is slow every time.
 async function within(name, flip, before, enforced = true) {
   let worst;
-  for (let i = 0; i < (TIMED && enforced ? 3 : 1); i++) {
+  for (let i = 0; i < (TIMED && enforced ? 5 : 1); i++) {
     if (before) await before();
     const presses = await flip();
     const ms = presses.map((x) => Math.round(x[2])).sort((a, b) => a - b);
@@ -164,7 +164,8 @@ test('WebKit: every press of j or k shows something at once', async () => {
     await then();
   };
   // Ready: every photo ahead is loaded and its picture made. How long that
-  // takes after opening is reported, and mustn't get out of hand.
+  // takes after opening is reported, and mustn't get out of hand (it's all
+  // computing: about 5 s on CI's Macs, which have few and slow processors).
   const ready = async () => {
     const took = await page.evaluate(async () => {
       const busy = () => inflight || queue.length || dispQueue.length || copying || TH.inflight || thDecoding;
@@ -172,7 +173,7 @@ test('WebKit: every press of j or k shows something at once', async () => {
       return performance.now() - openedAt;
     });
     console.log(`  ready ${Math.round(took)} ms after opening`);
-    if (TIMED) assert.ok(took < 5000, `took ${Math.round(took)} ms to get ready`);
+    if (TIMED) assert.ok(took < 12000, `took ${Math.round(took)} ms to get ready`);
   };
   // A card may take a moment to get ready; once it is, every press is quick.
   // (Before that the time is only reported. What a press shows is checked.)
