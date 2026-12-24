@@ -935,10 +935,10 @@ function resetThumbs() {
   TH.waiters.clear();
 }
 
-const thumbReady = (id) => {
+function thumbReady(id) {
   const e = TH.img.get(id);
   return e && e.done ? e.img : null;
-};
+}
 
 /* What a key press may show. A flip only ever puts ready pictures on screen:
    the display-size copy if it's made, else the header's thumbnail, else an

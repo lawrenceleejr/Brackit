@@ -132,7 +132,7 @@ const press = (page, key, presses, gap) =>
 test('compare', async () => {
   await browser.close(); server.kill();
   const bins = { old: process.env.OLD, new: BIN };
-  const all = { control: [], 'control, idle': [], old: [], new: [], 'new, after 3 s': [] }; bins.control = bins['control, idle'] = bins['new, after 3 s'] = BIN; const firsts = {};
+  const all = { old: [], new: [], 'thumb layers': [], 'thumb + frame layers': [], 'empty frames': [] }; for (const k in all) if (k !== 'old') bins[k] = BIN; const firsts = {};
   for (let n = 0; n < 6; n++)
     for (const v of n % 2 ? Object.keys(all) : Object.keys(all).reverse()) {
       const srv = spawn(bins[v], ['--serve', '--no-open', '--port', '0'], { env: { ...process.env, HOME: tmp, USERPROFILE: tmp } });
@@ -142,6 +142,9 @@ test('compare', async () => {
       await page.goto(`${b}/?open=${encodeURIComponent(card)}`);
       await page.waitForSelector('#survey:not([hidden])');
       await page.waitForTimeout(500);
+      const css = { 'thumb layers': '.lowres { will-change: transform }', 'thumb + frame layers': '.lowres { will-change: transform } .look .frame, #solo-frame, #index { contain: strict; contain: paint; will-change: transform }' }[v];
+      if (css) await page.addStyleTag({ content: css });
+      if (v === 'empty frames') await page.evaluate(() => { thumbImage = async () => null; });
       await page.keyboard.press('Enter');
       await page.waitForSelector('#viewer:not([hidden])');
       await page.evaluate(() => ((S.idx = 0), render()));
