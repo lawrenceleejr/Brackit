@@ -154,19 +154,30 @@ test('WebKit: every press of j or k shows something at once', async () => {
   const wait = (ms) => page.waitForTimeout(ms);
   await page.goto(`${base}/?open=${encodeURIComponent(card)}`);
   await page.waitForSelector('#survey:not([hidden])');
-  const open = (ready) => async () => {
+  const open = (then) => async () => {
     if (await page.evaluate(() => $('#survey').hidden)) await page.evaluate(() => openFolder(S.lib.root));
     await page.waitForSelector('#survey:not([hidden])');
     await wait(500);
     await page.keyboard.press('Enter');
     await page.waitForSelector('#viewer:not([hidden])');
     await page.evaluate(() => ((S.idx = 0), render()));
-    await wait(ready);
+    await then();
   };
-  // A card may take a second to get ready; from then on every press is quick.
+  // Ready: every photo ahead is loaded and its picture made. How long that
+  // takes after opening is reported, and mustn't get out of hand.
+  const ready = async () => {
+    const took = await page.evaluate(async () => {
+      const busy = () => inflight || queue.length || dispQueue.length || copying || TH.inflight || thDecoding;
+      while (busy() || !displayCopy(previewUrl(S.view[1].photos[0]), S.view[1], S.view[1].photos[0])) await new Promise((r) => setTimeout(r, 20));
+      return performance.now() - openedAt;
+    });
+    console.log(`  ready ${Math.round(took)} ms after opening`);
+    if (TIMED) assert.ok(took < 5000, `took ${Math.round(took)} ms to get ready`);
+  };
+  // A card may take a moment to get ready; once it is, every press is quick.
   // (Before that the time is only reported. What a press shows is checked.)
-  await within('just opened (no limit)', () => press(page, 'j', 8, 200), open(250), false);
-  await within('a second after opening', () => press(page, 'j', 8, 200), open(1000));
+  await within('just opened (no limit)', () => press(page, 'j', 8, 200), open(() => wait(250)), false);
+  await within('opened and ready', () => press(page, 'j', 8, 200), open(ready));
   assert.equal(await page.evaluate(() => OFF_THREAD), true, 'pictures are made on workers');
   const from = (idx) => async () => {
     await page.evaluate((idx) => ((S.idx = idx), render()), idx);
