@@ -220,6 +220,7 @@ function showSurvey(sv) {
   $('#viewer').hidden = true;
   $('#cleanup').hidden = true;
   $('#survey').hidden = false;
+  if (OFF_THREAD && !makers) startMakers(); // ready by the time the card is open
   // the photo viewer's top-bar items don't apply here
   $('#bar .center').hidden = true;
   $('#staged-btn').hidden = $('#fs-btn').hidden = $('#ov-btn').hidden = $('#eject-btn').hidden = true;
@@ -522,6 +523,7 @@ function scopeLabel(lib) {
 
 function loadLibrary(lib) {
   S.lib = lib;
+  openedAt = performance.now();
   for (const e of imageCache.values()) drop(e); // abort old downloads, free object URLs
   imageCache.clear();
   queue.length = 0;
@@ -1136,14 +1138,16 @@ function sharpCopy(img, set, id, still, first) {
   return job.promise;
 }
 
-// Make the copies ahead, nearest first, a couple at a time.
-const COPIES_AT_ONCE = 2;
+// Make the copies ahead, nearest first: one at a time while you're flipping
+// or have just opened a card (drawing needs the processor more), else two.
+const copiesAtOnce = () => (OFF_THREAD && quietFor() > 500 && performance.now() - openedAt > 1000 ? 2 : 1);
+let openedAt = 0;
 let copying = 0;
 function makeDisplayCopy() {
   dispScheduled = false;
   // not while keys come in a burst (held, or tapped faster than every 80 ms)
   if (S.flipping || (S.keyGap < 80 && quietFor() < 100)) return scheduleDisplayCopy(100);
-  for (let i = 0; i < dispQueue.length && copying < (OFF_THREAD ? COPIES_AT_ONCE : 1); ) {
+  for (let i = 0; i < dispQueue.length && copying < copiesAtOnce(); ) {
     const { id, set } = dispQueue[i];
     const url = previewUrl(id);
     const e = imageCache.get(url);
