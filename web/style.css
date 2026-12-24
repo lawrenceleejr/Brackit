@@ -203,9 +203,10 @@ body.fs .look .caption { opacity: .75; }
 .look.video video { max-width: 100%; max-height: var(--img-max); display: block; outline: none; background: #000; }
 .look.video.flagged video { box-shadow: 0 0 0 2px var(--accent); }
 .caption .edited { color: var(--muted); font-size: 10px; letter-spacing: .08em; text-transform: uppercase; }
+/* a frame whose picture isn't there yet */
+.blank { background: #151513; max-width: 100%; }
 .look .frame canvas { max-width: 100%; max-height: var(--img-max); display: block; }
-.look .frame canvas.lowres { filter: blur(0.5px); }
-.look.flagged .frame canvas { box-shadow: 0 0 0 2px var(--accent); }
+.look.flagged .frame .blank, .look.flagged .frame canvas { box-shadow: 0 0 0 2px var(--accent); }
 .tile .thumb canvas, .tile .thumb video { max-width: 100%; max-height: 100%; display: block; }
 .tile .badge { position: absolute; left: 6px; top: 6px; font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--ink); background: rgba(0,0,0,.55); padding: 1px 5px; border-radius: 2px; }
 
@@ -519,7 +520,6 @@ body.loupe-on .look .frame, body.loupe-on #solo-frame, body.loupe-on #lib-view-f
 .crop-view .crop-frame { position: absolute; }
 .crop-view .crop-frame img { position: absolute; inset: 0; width: 100% !important; height: 100% !important; max-width: none !important; max-height: none !important; transform-origin: 50% 50%; opacity: 1; }
 .look.flagged .frame .crop-view { box-shadow: 0 0 0 2px var(--accent); }
-.crop-view.lowres { filter: blur(0.5px); }
 
 /* ---------- keys: every button shows its key, quietly ---------- */
 kbd {

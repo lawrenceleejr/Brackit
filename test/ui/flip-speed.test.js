@@ -332,28 +332,42 @@ test('every flip key moves a set, within 50 ms', async () => {
   await page.close();
 });
 
-// The 3-up can show a look by its cached preview element itself; the large
-// view shows that same element, which takes it out of the 3-up. Closing the
-// large view must give every look its picture back (it was left blank).
+// The large view can open while the 3-up still shows stand-ins. Closing it
+// must leave every look with its sharp picture, not blank or blurred.
 test('closing the large view leaves every look with its picture', async () => {
   const { page, errors } = await openCard({ settle: 1500 });
-  const shown = () => page.evaluate(() => [...document.querySelectorAll('#stage .frame')].map((f) => (f.firstElementChild ? f.firstElementChild.tagName : '')));
   for (const pos of [0, 1, 2]) {
-    await page.evaluate(() => {
-      DISP.clear(); // no display-size copies, and none made meanwhile:
-      dispQueue = []; // the frames get the preview elements themselves
+    await page.evaluate((pos) => {
+      DISP.clear(); // no copies yet: stand-ins, and the large view at once
       render();
-    });
-    await page.waitForTimeout(100);
-    assert.deepEqual(await shown(), ['IMG', 'IMG', 'IMG'], 'the looks shown by their preview elements');
-    await page.evaluate((pos) => openSolo(pos), pos);
-    await page.waitForSelector('#solo:not([hidden])');
+      openSolo(pos);
+    }, pos);
+    assert.ok(await page.evaluate(() => [...document.querySelectorAll('#stage .frame')].every((f) => f.querySelector('.lowres, .blank'))), 'stand-ins, never the photo itself');
     await page.waitForTimeout(150);
     await page.keyboard.press('Escape');
     await page.waitForSelector('#solo', { state: 'hidden' });
-    await page.waitForTimeout(150);
-    assert.ok((await shown()).every(Boolean), `after the large view of look ${pos + 1}: ${JSON.stringify(await shown())}`);
+    await page.waitForFunction(() => [...document.querySelectorAll('#stage .frame')].every((f) => f.querySelector('canvas.ready:not(.lowres)')), null, { timeout: 5000 });
   }
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
+// While a flip key is held only the set on screen is loaded. Letting go, of
+// any of them, must bring the rest back (it once only did for the arrows, and
+// after holding j every flip stayed slow).
+test('letting go of any flip key resumes loading ahead', async () => {
+  const { page, errors } = await openCard({ settle: 800 });
+  for (const key of ['ArrowRight', 'ArrowDown', 'j', 'ArrowLeft', 'ArrowUp', 'k']) {
+    for (let i = 0; i < 6; i++) await page.keyboard.down(key); // the repeats of a held key
+    assert.equal(await page.evaluate(() => S.flipping), true, `${key} held`);
+    await page.keyboard.up(key);
+    assert.equal(await page.evaluate(() => S.flipping), false, `${key} let go`);
+  }
+  // and when the release never arrives (another window came up)
+  for (let i = 0; i < 6; i++) await page.keyboard.down('j');
+  await page.waitForFunction(() => !S.flipping, null, { timeout: 3000 });
+  await page.keyboard.up('j');
+  await page.waitForFunction(() => [1, 2, 3].every((d) => S.view[S.idx + d].photos.every((id) => displayCopy(previewUrl(id), S.view[S.idx + d], id))), null, { timeout: 10000 });
   assert.deepEqual(errors, []);
   await page.close();
 });

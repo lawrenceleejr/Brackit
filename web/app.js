@@ -526,6 +526,7 @@ function loadLibrary(lib) {
   imageCache.clear();
   queue.length = 0;
   DISP.clear();
+  BIG.clear();
   infoCache.clear();
   if (typeof metaCache !== 'undefined') metaCache.clear();
   // undo applies to the library it was made in (a clean-up: to the card)
@@ -719,8 +720,11 @@ function pump() {
         }
         e.objectUrl = url;
         BLOB_OF.set(e.img, blob);
+        // Loaded, not decoded: what's shown is made from the Blob on a worker.
+        // (Without workers it's decoded here, so drawing it later is quicker.)
+        const loaded = new Promise((done) => (e.img.onload = e.img.onerror = done));
         e.img.src = e.objectUrl;
-        return e.img.decode().catch(() => {});
+        return OFF_THREAD ? loaded : e.img.decode().catch(() => {});
       })
       .then(
         () => {
@@ -881,34 +885,49 @@ const thumbReady = (id) => {
   return e && e.done ? e.img : null;
 };
 
-/* Display-sized copies. Painting three 1920 px previews on every flip costs
-   tens of milliseconds of scaling; so, in idle moments, each prefetched
-   preview is drawn once at exactly the size it will be shown (× pixel
-   ratio). A flip then only swaps in small, ready pictures. */
+/* What a key press may show. A flip only ever puts ready pictures on screen:
+   the display-size copy if it's made, else the header's thumbnail, else an
+   empty frame of the right size. It never decodes or scales a photo: three
+   previews take 50-300 ms, and the press would wait for them. The sharp
+   picture follows when it's ready. */
 const DISP = new Map(); // preview url -> { canvas, key }
 const DISP_MAX = 60;
 let dispQueue = [];
 let dispScheduled = false;
 
-/* Pictures at the size they're shown, made off the main thread. Drawing an
-   <img> into a canvas (or createImageBitmap of it) decodes the whole JPEG on
-   the main thread: tens of ms for a preview, a frame or more lost. Even from
-   its Blob, Chromium decodes on a worker but resizes on the main thread
-   (~10 ms a preview, several times that on a slow machine). So a worker of
-   our own decodes the Blob and scales it, and hands back the finished bitmap
-   (transferred, not copied). (WebKit keeps the <img> paths: OFF_THREAD.) */
+/* Sharp pictures are made on workers: decode, straighten, crop, scale and
+   levels, all from the photo's Blob, handed back finished. The page's own
+   thread, where the keys are handled, only puts them on screen. (Drawing an
+   <img> into a canvas, createImageBitmap(img), and in Chromium its resizing,
+   all run on the page's thread.) What's on screen goes before what's ahead. */
 const BLOB_OF = new WeakMap(); // <img> -> the Blob it was loaded from
-const SCALER = `self.onmessage = async (e) => {
-  const { n, blob, w, h } = e.data;
+const MAKER = `${coverScale}
+${drawEdited}
+self.onmessage = async ({ data }) => {
+  const { n, blob, W, H, edit, lut, w } = data;
   try {
     const full = await createImageBitmap(blob, { imageOrientation: 'from-image' });
+    if (W !== H && full.width > full.height !== W > H) throw new Error('turned'); // orientation ignored
+    const e = edit || { angle: 0, crop: { x: 0, y: 0, w: 1, h: 1 } };
+    const cw = e.crop.w * full.width;
+    const k = w ? Math.min(1, w / cw) : 1;
     let out = full;
-    if (w < full.width) {
-      const c = new OffscreenCanvas(w, h);
-      const g = c.getContext('2d');
-      g.imageSmoothingQuality = 'high';
-      g.drawImage(full, 0, 0, w, h);
+    if (edit || lut || k < 1) {
+      const c = new OffscreenCanvas(Math.max(1, Math.round(cw * k)), Math.max(1, Math.round(e.crop.h * full.height * k)));
+      const g = c.getContext('2d', lut ? { willReadFrequently: true } : undefined);
+      drawEdited(g, full, full.width, full.height, e, k, true);
       full.close();
+      const rows = Math.max(1, Math.floor(2000000 / c.width));
+      for (let y = 0; lut && y < c.height; y += rows) {
+        const im = g.getImageData(0, y, c.width, Math.min(rows, c.height - y));
+        const d = im.data;
+        for (let i = 0; i < d.length; i += 4) {
+          d[i] = lut[d[i]];
+          d[i + 1] = lut[d[i + 1]];
+          d[i + 2] = lut[d[i + 2]];
+        }
+        g.putImageData(im, 0, y);
+      }
       out = c.transferToImageBitmap();
     }
     self.postMessage({ n, bmp: out }, [out]);
@@ -916,54 +935,107 @@ const SCALER = `self.onmessage = async (e) => {
     self.postMessage({ n, bmp: null, failed: String(err) });
   }
 };`;
-let scaler = null;
-const scaling = new Map(); // request number -> resolve
-let scaleN = 0;
-function scalerGone() {
-  scaler = false;
-  OFF_THREAD = false; // from now on, the main-thread paths
-  for (const resolve of scaling.values()) resolve(null);
-  scaling.clear();
+let makers = null; // [{ worker, job }]
+let makeJobs = []; // waiting: { blob…, first, still, resolve }
+let makeN = 0;
+function makersGone() {
+  OFF_THREAD = false; // from now on, on the page's thread, in quiet moments
+  const left = [...makeJobs, ...(makers || []).map((m) => m.job).filter(Boolean)];
+  for (const m of makers || []) m.worker.terminate();
+  makers = [];
+  makeJobs = [];
+  for (const j of left) j.resolve(null);
 }
-function scaledBitmap(img, w) {
-  const blob = OFF_THREAD && BLOB_OF.get(img);
+function startMakers() {
+  makers = [];
+  try {
+    const url = URL.createObjectURL(new Blob([MAKER], { type: 'text/javascript' }));
+    const n = clamp((navigator.hardwareConcurrency || 4) - 2, 1, 3); // leave room for drawing
+    for (let i = 0; i < n; i++) {
+      const m = { worker: new Worker(url), job: null };
+      m.worker.onmessage = ({ data }) => {
+        const j = m.job;
+        m.job = null;
+        if (data.failed && /turned|OffscreenCanvas|not defined|not a function|not a constructor/i.test(data.failed)) {
+          if (j) j.resolve(null);
+          return makersGone();
+        }
+        if (j) j.resolve(data.bmp);
+        nextJob();
+      };
+      m.worker.onerror = makersGone;
+      makers.push(m);
+    }
+  } catch {
+    makersGone();
+  }
+}
+function nextJob() {
+  for (const m of makers) {
+    if (m.job) continue;
+    let j;
+    do {
+      const i = makeJobs.findIndex((x) => x.first);
+      j = makeJobs.splice(Math.max(0, i), 1)[0];
+      if (j && !j.still()) {
+        j.resolve(null); // no longer wanted
+        j = { skip: true };
+      }
+    } while (j && j.skip);
+    if (!j) return;
+    m.job = j;
+    m.worker.postMessage(j.data);
+  }
+}
+const quietFor = () => performance.now() - (S.lastKeyAt || 0);
+// While keys come fast, nothing is sharpened that the next one will replace:
+// resolves once they pause (at an ordinary pace, at once).
+async function settled(still) {
+  while (still() && S.keyGap < 120 && quietFor() < 120) await new Promise((r) => setTimeout(r, 30));
+  return still();
+}
+/* The picture of `img` at most `maxWidth` device pixels wide (0: every
+   pixel), with its crop and levels, as a canvas. `still()` says whether it's
+   still wanted; null if not. `first`: it's for what's on screen now. */
+async function picture(img, edit, lv, maxWidth, still = () => true, first = false) {
   const W = srcW(img);
   const H = srcH(img);
-  if (!blob || !W || !H || !w || scaler === false) return Promise.resolve(null);
-  if (!scaler) {
-    try {
-      scaler = new Worker(URL.createObjectURL(new Blob([SCALER], { type: 'text/javascript' })));
-      scaler.onmessage = (e) => {
-        const resolve = scaling.get(e.data.n);
-        scaling.delete(e.data.n);
-        if (resolve) resolve(e.data.bmp);
-        if (e.data.failed && /OffscreenCanvas|not defined|not a function/.test(e.data.failed)) scalerGone();
-      };
-      scaler.onerror = scalerGone;
-    } catch {
-      scalerGone();
-      return Promise.resolve(null);
-    }
+  const blob = BLOB_OF.get(img);
+  if (!W || !H) return null;
+  let c = null;
+  if (OFF_THREAD && blob) {
+    if (!makers) startMakers();
+    const bmp = await new Promise((resolve) => {
+      if (!OFF_THREAD) return resolve(null);
+      const plain = edit && { angle: edit.angle, crop: { ...edit.crop } };
+      makeJobs.push({ first, still, resolve, data: { n: ++makeN, blob, W, H, edit: plain || null, lut: lv ? levelsLut(lv) : null, w: maxWidth } });
+      nextJob();
+    });
+    if (bmp) {
+      c = document.createElement('canvas');
+      c.width = bmp.width;
+      c.height = bmp.height;
+      c.getContext('bitmaprenderer').transferFromImageBitmap(bmp);
+    } else if (OFF_THREAD) return null;
   }
-  const rw = Math.max(1, Math.min(W, Math.ceil(w)));
-  const rh = Math.max(1, Math.round((rw * H) / W));
-  return new Promise((resolve) => {
-    const n = ++scaleN;
-    scaling.set(n, resolve);
-    scaler.postMessage({ n, blob, w: rw, h: rh });
-  });
-}
-// How wide the whole picture must be for `edit`'s crop to come out `cw` wide.
-const sourceWidth = (img, edit, cw) => (edit ? (cw / edit.crop.w) * coverScale(srcW(img), srcH(img), edit.angle) : cw);
-const idle = (f) => (window.requestIdleCallback ? requestIdleCallback(f, { timeout: 300 }) : setTimeout(f, 16));
-// Resolves once the frame now being made is on screen.
-const afterPaint = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
-// Draw a canvas's pending work now (it would otherwise be done in the next
-// frame, perhaps one a key press is waiting for).
-function flushCanvas(c) {
-  c.getContext('2d').getImageData(0, 0, 1, 1);
+  if (!c) {
+    // no workers here: on the page's thread, once the keys have been quiet
+    // for a while, one after the other
+    const mine = (picture.turn || Promise.resolve()).then(async () => {
+      while (still() && (S.flipping || quietFor() < (first ? 250 : 700))) await new Promise((r) => setTimeout(r, 80));
+      await afterPaint();
+      return still() ? bakeLevels(renderEdited(img, edit || IDENTITY, maxWidth), lv) : null;
+    });
+    picture.turn = mine.catch(() => null);
+    c = await picture.turn;
+    if (!c) return null;
+  }
+  c.className = 'ready';
+  if (lv) c.dataset.baked = '1';
   return c;
 }
+// Resolves once the frame now being made is on screen.
+const afterPaint = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
 // The width, in device pixels, of a photo of `set` in the 3-up.
 function copyWidth(set) {
   const { imgMax, lookW, a } = layoutFor(set);
@@ -1018,15 +1090,44 @@ function scheduleDisplayCopy(delay = 0) {
   delay ? setTimeout(go, delay) : go();
 }
 
+// A photo of `set` sharp at the size it's shown in the 3-up, kept in DISP.
+const making = new Map(); // url + key -> promise, so none is made twice
+function sharpCopy(img, set, id, still, first) {
+  const url = previewUrl(id);
+  const key = dispKey(set, id);
+  const have = displayCopy(url, set, id);
+  if (have) return Promise.resolve(have);
+  const k = `${url} ${key}`;
+  const now = making.get(k);
+  if (now) {
+    // being made for later, and wanted now: it goes to the front
+    now.wants.push(still);
+    if (first) for (const j of makeJobs) if (j.still === now.still) j.first = true;
+    return now.promise;
+  }
+  const job = { wants: [still] };
+  job.still = () => job.wants.some((f) => f());
+  job.promise = picture(img, cropOf(photo(id)), levelsOf(photo(id)), copyWidth(set), job.still, first)
+    .catch(() => null)
+    .then((c) => {
+      making.delete(k);
+      if (!c) return null;
+      DISP.set(url, { canvas: c, key });
+      while (DISP.size > DISP_MAX) DISP.delete(DISP.keys().next().value);
+      return c;
+    });
+  making.set(k, job);
+  return job.promise;
+}
+
+// Make the copies ahead, nearest first, a couple at a time.
+const COPIES_AT_ONCE = 2;
+let copying = 0;
 function makeDisplayCopy() {
   dispScheduled = false;
-  // never compete with flipping: not while keys come in a burst (held, or
-  // tapped faster than one every 80 ms) until it has stopped. At a normal
-  // pace, right after each press (made on a worker: nothing waits for it);
-  // where the drawing is done here, only in a quiet moment.
-  const since = performance.now() - (S.lastKeyAt || 0);
-  if (S.flipping || (OFF_THREAD ? S.keyGap < 80 && since < 100 : since < 300)) return scheduleDisplayCopy(OFF_THREAD ? 100 : 300);
-  for (let i = 0; i < dispQueue.length; ) {
+  // not while keys come in a burst (held, or tapped faster than every 80 ms)
+  if (S.flipping || (S.keyGap < 80 && quietFor() < 100)) return scheduleDisplayCopy(100);
+  for (let i = 0; i < dispQueue.length && copying < (OFF_THREAD ? COPIES_AT_ONCE : 1); ) {
     const { id, set } = dispQueue[i];
     const url = previewUrl(id);
     const e = imageCache.get(url);
@@ -1037,73 +1138,13 @@ function makeDisplayCopy() {
     }
     dispQueue.splice(i, 1);
     if (!e || !e.img.naturalWidth || displayCopy(url, set, id)) continue;
-    const { imgMax, lookW, a } = layoutFor(set);
-    const w = Math.min(lookW, imgMax * a);
-    const cw = Math.max(1, Math.round(w * dpr()));
-    const ch = Math.max(1, Math.round((w / a) * dpr()));
-    const key = dispKey(set, id);
-    const edit = cropOf(photo(id));
-    const lv = levelsOf(photo(id));
-    if (OFF_THREAD) {
-      // decoded at display size on a worker; here, in an idle moment, only a
-      // copy into a canvas (plus crop and levels): a few ms, and never a decode
-      scaledBitmap(e.img, sourceWidth(e.img, edit, cw)).then((bmp) =>
-        idle(() => {
-          if (!bmp) return dispQueue.length && scheduleDisplayCopy();
-          const c = edit || lv ? bakeLevels(renderEdited(bmp, edit || IDENTITY, cw), lv) : drawCopy(bmp, cw, ch);
-          flushCanvas(c);
-          bmp.close();
-          if (lv) c.dataset.baked = '1';
-          c.className = 'ready';
-          DISP.set(url, { canvas: c, key });
-          while (DISP.size > DISP_MAX) DISP.delete(DISP.keys().next().value);
-          if (dispQueue.length) scheduleDisplayCopy();
-        })
-      );
-      return;
-    }
-    if (edit || lv) {
-      // cropped and/or levelled: drawn once, at display size, in this idle
-      // moment, so the set shows without any filter at all
-      const c = bakeLevels(renderEdited(e.img, edit || IDENTITY, cw), lv);
-      c.className = 'ready';
-      if (lv) c.dataset.baked = '1';
-      DISP.set(url, { canvas: c, key });
-      while (DISP.size > DISP_MAX) DISP.delete(DISP.keys().next().value);
+    copying++;
+    const wanted = () => !S.flipping && Math.abs(S.view.indexOf(set) - S.idx) <= AHEAD;
+    sharpCopy(e.img, set, id, wanted, false).then(() => {
+      copying--;
       if (dispQueue.length) scheduleDisplayCopy();
-      return;
-    }
-    const store = (c) => {
-      c.className = 'ready';
-      DISP.set(url, { canvas: c, key });
-      while (DISP.size > DISP_MAX) DISP.delete(DISP.keys().next().value);
-      if (dispQueue.length) scheduleDisplayCopy();
-    };
-    // Resize off the main thread where the browser can; fall back to drawing.
-    if (window.createImageBitmap) {
-      createImageBitmap(e.img, { resizeWidth: cw, resizeHeight: ch, resizeQuality: 'high' })
-        .then((bmp) => {
-          const c = document.createElement('canvas');
-          c.width = cw;
-          c.height = ch;
-          c.getContext('2d').drawImage(bmp, 0, 0, cw, ch);
-          bmp.close && bmp.close();
-          store(c);
-        })
-        .catch(() => store(drawCopy(e.img, cw, ch)));
-    } else store(drawCopy(e.img, cw, ch));
-    return; // one at a time, so a keypress never waits behind this
+    });
   }
-}
-
-function drawCopy(img, cw, ch) {
-  const c = document.createElement('canvas');
-  c.width = cw;
-  c.height = ch;
-  const ctx = c.getContext('2d');
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(img, 0, 0, cw, ch);
-  return c;
 }
 
 // Re-rank the preview queue around the current set; cancel what's no longer
@@ -1237,10 +1278,9 @@ function levelsCss(p) {
 // (Chromium paints such an element at once anyway, and "sync" there makes the
 // paint wait for decoding instead: only WebKit gets it.)
 const SYNC_DECODE = /Apple/.test(navigator.vendor || '');
-// Display-size pictures decoded and scaled on a worker (scaledBitmap):
-// Chromium and Firefox. Not WebKit, whose image paths stay as they were.
-// (false once the worker turns out not to work here)
-let OFF_THREAD = !SYNC_DECODE && typeof Worker === 'function' && typeof OffscreenCanvas === 'function';
+// Sharp pictures are made on workers (picture()), in every engine that can;
+// false where it can't (Safari before 16.4), or once it turns out not to work.
+let OFF_THREAD = typeof Worker === 'function' && typeof OffscreenCanvas === 'function';
 function onScreen(node) {
   if (!node || !SYNC_DECODE) return node;
   if (node.tagName === 'IMG') node.decoding = 'sync';
@@ -1280,77 +1320,10 @@ function bakeLevels(canvas, lv) {
    flipping: in software rendering a filter on a large picture costs far more
    than the 50 ms budget):
    - the header thumbnail stand-in: levelled on the spot (it's tiny);
-   - the 3-up: display-size copies, made in idle time or, if missing, on the
-     spot (about the cost of drawing it);
-   - the large view: a sharp copy made in small slices, so a key press never
-     waits behind it. The live filter is used only while dragging in Levels. */
+   - everything sharp: levelled on the worker that makes it (picture()).
+   The live filter is used only while dragging in Levels. */
 function levelledThumb(timg, p) {
   const c = bakeLevels(makePlaceholder(timg, p, cropOf(p), 240), levelsOf(p));
-  c.dataset.baked = '1';
-  return c;
-}
-
-// A small levelled stand-in from the preview (under a millisecond), shown in
-// the key press while the sharp copy is made just after.
-function levelledSmall(src, p) {
-  const c = bakeLevels(renderEdited(src, cropOf(p) || IDENTITY, 240), levelsOf(p));
-  c.className = 'ready lowres';
-  c.dataset.baked = '1';
-  return c;
-}
-
-// `src` is the preview, or a bitmap of it already near display size.
-function levelledCopy(src, set, id) {
-  const url = previewUrl(id);
-  const c = bakeLevels(renderEdited(src, cropOf(photo(id)) || IDENTITY, copyWidth(set)), levelsOf(photo(id)));
-  c.className = 'ready';
-  c.dataset.baked = '1';
-  DISP.set(url, { canvas: c, key: dispKey(set, id) });
-  while (DISP.size > DISP_MAX) DISP.delete(DISP.keys().next().value);
-  return c;
-}
-
-// The sharp levelled copy, never inside the key press that asked for it:
-// from a bitmap decoded on a worker where there is one, otherwise drawn
-// right after the frame is on screen. Null if `still()` stops being true.
-async function levelledCopySoon(img, set, id, still) {
-  const bmp = await scaledBitmap(img, sourceWidth(img, cropOf(photo(id)), copyWidth(set)));
-  if (!bmp) await afterPaint();
-  // (a copy may have been made in idle time meanwhile)
-  const c = !still() ? null : displayCopy(previewUrl(id), set, id) || levelledCopy(bmp || img, set, id);
-  if (bmp) bmp.close(); // (bakeLevels has read it back, so it's drawn)
-  return c;
-}
-
-// The same, a slice at a time, for big pictures; null if no longer wanted.
-// (At screen size the picture is decoded on a worker first, or at least
-// after the frame: drawing it here would decode it in the key press's frame.)
-async function levelledLater(src, crop, lv, maxWidth, alive) {
-  const bmp = maxWidth ? await scaledBitmap(src, sourceWidth(src, crop, maxWidth)) : null;
-  if (maxWidth && !bmp) await afterPaint();
-  const c = alive() ? renderEdited(bmp || src, crop || IDENTITY, maxWidth) : null;
-  if (bmp) {
-    if (c) flushCanvas(c);
-    bmp.close();
-  }
-  if (!c) return null;
-  const t = levelsLut(lv);
-  const ctx = c.getContext('2d');
-  const W = c.width;
-  const rows = Math.max(1, Math.floor(250_000 / W));
-  for (let y = 0; y < c.height; y += rows) {
-    await new Promise((r) => setTimeout(r, 0)); // let keys in between slices
-    if (!alive()) return null;
-    const h = Math.min(rows, c.height - y);
-    const im = ctx.getImageData(0, y, W, h);
-    const d = im.data;
-    for (let i = 0; i < d.length; i += 4) {
-      d[i] = t[d[i]];
-      d[i + 1] = t[d[i + 1]];
-      d[i + 2] = t[d[i + 2]];
-    }
-    ctx.putImageData(im, 0, y);
-  }
   c.dataset.baked = '1';
   return c;
 }
@@ -1681,49 +1654,41 @@ function render() {
     const edit = cropOf(p);
     const lv = levelsOf(p);
     const entry = getImage(previewUrl(id), 0.1);
+    const url = previewUrl(id);
     let sharp = false;
-    const showPreview = (img) => {
-      if (token !== renderToken || !img.naturalWidth) return;
+    const showSharp = (c) => {
+      if (token !== renderToken || !c) return;
       sharp = true;
-      let node = displayCopy(previewUrl(id), set, id);
-      if (!node && lv) {
-        // a sharp levelled copy takes a few ms: a small one now, the sharp
-        // one right after this frame (not while a key is held down)
-        const { a, imgMax } = layoutFor(set);
-        node = sizeToFrame(levelledSmall(img, p), frame, a, imgMax);
-        const still = () => token === renderToken && !S.flipping && !S.solo;
-        if (still()) levelledCopySoon(img, set, id, still).then((c) => c && still() && frame.replaceChildren(showLevels(c, p)));
-      }
-      if (!node) node = edit ? cropView(img, p, edit, layoutFor(set).lookW, layoutFor(set).imgMax) : img;
-      node.classList.add('ready');
-      frame.replaceChildren(showLevels(node, p));
+      frame.replaceChildren(showLevels(c, p));
       if (S.showHist) {
         // a word-sized histogram in the caption, after the simulation name
         const cap = look.querySelector('.caption');
         const sim = cap && cap.querySelector('.sim');
-        if (sim) sim.after(histCanvas(node, 56, 14, 'hist-mini', node.dataset && node.dataset.baked ? null : levelsOf(p)));
+        if (sim) sim.after(histCanvas(c, 56, 14, 'hist-mini', c.dataset.baked ? null : lv));
       }
     };
-    if (entry.done) showPreview(entry.img); // cached: sharp immediately
+    const copy = displayCopy(url, set, id);
+    if (copy) return showSharp(copy);
+    // not ready: the header's thumbnail (usually decoded already, so it's on
+    // screen in this same frame), or an empty frame; never the photo itself
+    const box = layoutFor(set);
+    const showThumb = (timg) => {
+      if (token !== renderToken || sharp || !timg || !timg.naturalWidth) return;
+      if (lv) frame.replaceChildren(sizeToFrame(levelledThumb(timg, p), frame, box.a, box.imgMax));
+      else if (edit) {
+        const v = cropView(timg, p, edit, box.lookW, box.imgMax);
+        v.classList.add('lowres');
+        frame.replaceChildren(v);
+      } else frame.replaceChildren(placeholderImg(timg, p, frame));
+    };
+    const ready = thumbReady(id);
+    if (ready) showThumb(ready);
     else {
-      // instant low-res stand-in from the JPEG header's thumbnail (usually
-      // already decoded, so it's on screen in this same frame)
-      const showThumb = (timg) => {
-        if (token !== renderToken || sharp || !timg || !timg.naturalWidth) return;
-        if (lv) {
-          const { a, imgMax } = layoutFor(set);
-          frame.replaceChildren(sizeToFrame(levelledThumb(timg, p), frame, a, imgMax));
-        } else if (edit) {
-          const v = cropView(timg, p, edit, layoutFor(set).lookW, layoutFor(set).imgMax);
-          v.classList.add('lowres');
-          frame.replaceChildren(showLevels(v, p));
-        } else frame.replaceChildren(showLevels(placeholderImg(timg, p, frame), p));
-      };
-      const ready = thumbReady(id);
-      if (ready) showThumb(ready);
-      else thumbImage(id).then(showThumb);
-      entry.promise.then(showPreview);
+      frame.append(sizeToFrame(el('div', 'blank'), frame, box.a, box.imgMax));
+      thumbImage(id).then(showThumb);
     }
+    const still = () => token === renderToken && !S.flipping && !S.solo;
+    entry.promise.then((img) => settled(still).then((ok) => ok && sharpCopy(img, set, id, still, true))).then(showSharp);
   });
   S.hoverPos = null;
   drawTicks();
@@ -2128,7 +2093,8 @@ function closeSolo() {
   soloToken++; // anything still pending for the large view is now stale
   clearTimeout(fullTimer);
   clearOverlays($('#solo'));
-  if (S.stageStale) requestAnimationFrame(() => !S.solo && render());
+  // (the 3-up may have been left half-made when the large view opened)
+  if (S.stageStale || $('#stage .lowres, #stage .blank')) requestAnimationFrame(() => !S.solo && S.lib && render());
   $('#solo-info').hidden = true;
   const sh = $('#solo-hist');
   if (sh) sh.remove();
@@ -2147,6 +2113,45 @@ let soloToken = 0;
    another key. Full-size downloads for photos you've moved past are cancelled. */
 const FULL_DWELL_MS = 350;
 let fullTimer = 0;
+
+// The width, in device pixels, of a photo in the large view.
+function soloWidth(p) {
+  const frame = $('#solo-frame');
+  const edit = cropOf(p);
+  const a = photoAspect(p) * (edit ? edit.crop.w / edit.crop.h : 1);
+  return Math.max(1, Math.round(Math.min(frame.clientWidth, frame.clientHeight * a) * dpr()));
+}
+// Large sharp pictures of the photo on screen and its neighbours.
+const BIG = new Map(); // key -> canvas, or the promise of one
+const BIG_MAX = 8;
+function bigKey(id) {
+  const p = photo(id);
+  return `${id} ${soloWidth(p)} ${JSON.stringify([cropOf(p), levelsOf(p)])}`;
+}
+const bigReady = (id) => {
+  const c = BIG.get(bigKey(id));
+  return c && c.nodeName ? c : null;
+};
+function bigPicture(img, id, still, first) {
+  const p = photo(id);
+  const key = bigKey(id);
+  const have = BIG.get(key);
+  if (have && (have.nodeName || !first)) return Promise.resolve(have);
+  const making = picture(img, cropOf(p), levelsOf(p), soloWidth(p), still, first).then((c) => {
+    if (c) BIG.set(key, c);
+    else if (BIG.get(key) === making) BIG.delete(key);
+    while (BIG.size > BIG_MAX) BIG.delete(BIG.keys().next().value);
+    return c;
+  });
+  BIG.set(key, making);
+  return making;
+}
+function bigAhead(set, pos) {
+  if (!OFF_THREAD || !set || set.kind === 'video') return;
+  const id = set.photos[Math.min(pos, set.photos.length - 1)];
+  const near = () => !!S.solo && !S.flipping && Math.abs(S.view.indexOf(set) - S.idx) <= 2;
+  if (!BIG.has(bigKey(id))) getImage(previewUrl(id), 1).promise.then((img) => near() && !BIG.has(bigKey(id)) && bigPicture(img, id, near, false));
+}
 
 function renderSolo() {
   const token = ++soloToken;
@@ -2173,10 +2178,6 @@ function renderSolo() {
     frame.dataset.photo = id;
     frame.dataset.src = 'card';
     frame.dataset.level = level;
-    // The preview element may be the one on screen in the 3-up (not a copy,
-    // which could be decoded again): taking it empties that frame, so the
-    // 3-up is rebuilt when the large view closes.
-    if (node.closest && node.closest('#stage')) S.stageStale = true;
     if (level !== 'thumb') {
       node.style.width = '';
       node.style.height = '';
@@ -2199,10 +2200,7 @@ function renderSolo() {
   // levelled (and not being adjusted right now): pixels made ahead, no filter
   const lv = LV && LV.key === p.key ? null : levelsOf(p);
   const alive = () => token === soloToken;
-  const fitWidth = () => {
-    const a = photoAspect(p) * (edit ? edit.crop.w / edit.crop.h : 1);
-    return Math.max(1, Math.round(Math.min(frame.clientWidth, frame.clientHeight * a) * dpr()));
-  };
+  const fitWidth = () => soloWidth(p);
   const sizeSolo = (node) => {
     const a = photoAspect(p) * (edit ? edit.crop.w / edit.crop.h : 1);
     const w = Math.min(frame.clientWidth, frame.clientHeight * a);
@@ -2212,38 +2210,30 @@ function renderSolo() {
   };
   const sharper = (level) => frame.dataset.id === id && (frame.dataset.level === 'full' || (level === 'thumb' && frame.dataset.level === 'preview'));
 
-  // 1. something on screen in this frame: the preview if ready, else the thumbnail
-  const pre = getImage(previewUrl(id), 0);
-  const showPreview = (img) => {
-    if (token !== soloToken || !img || !img.naturalWidth || sharper('preview')) return;
-    if (lv) {
-      // the 3-up's levelled copy, stretched, at once; then a sharp one
-      if (!sharper('thumb')) {
-        const copy = displayCopy(previewUrl(id), set, id);
-        const c = copy ? cloneCanvas(copy) : levelledSmall(img, p);
-        c.dataset.baked = '1';
-        c.classList.add('lowres');
-        show(sizeSolo(c), 'thumb');
-      }
-      levelledLater(img, edit, lv, fitWidth(), alive).then((c) => c && alive() && !sharper('preview') && show(c, 'preview'));
-      return;
+  // 1. something on screen in this frame, whatever is ready: the sharp large
+  // picture, the 3-up's copy stretched, the thumbnail, or an empty frame
+  const adjusting = LV && LV.key === p.key;
+  const kept = frame.dataset.id === id && frame.firstElementChild;
+  const url = previewUrl(id);
+  const big = !adjusting && bigReady(id);
+  const copy = !big && !adjusting && displayCopy(url, set, id);
+  if (big) {
+    if (!sharper('preview')) show(big, 'preview');
+  } else if (copy) {
+    if (!sharper('thumb')) {
+      const c = cloneCanvas(copy);
+      if (lv) c.dataset.baked = '1';
+      c.classList.add('lowres');
+      show(sizeSolo(c), 'thumb');
     }
-    // the decoded preview element itself (a copy could be decoded again)
-    show(edit ? cropView(img, p, edit, frame.clientWidth, frame.clientHeight) : img, 'preview');
-  };
-  if (pre.done) showPreview(pre.img);
-  else {
+  } else if (!kept) {
     const showThumb = (timg) => {
       if (token !== soloToken || !timg || !timg.naturalWidth || sharper('thumb')) return;
       let node;
       if (lv) node = sizeSolo(levelledThumb(timg, p));
       else if (edit) node = cropView(timg, p, edit, frame.clientWidth, frame.clientHeight);
       else {
-        const a = photoAspect(p);
-        const w = Math.min(frame.clientWidth, frame.clientHeight * a);
-        node = onScreen(timg.cloneNode());
-        node.style.width = `${Math.round(w)}px`;
-        node.style.height = `${Math.round(w / a)}px`;
+        node = sizeSolo(onScreen(timg.cloneNode()));
         node.style.objectFit = 'cover';
       }
       node.classList.add('lowres');
@@ -2251,9 +2241,20 @@ function renderSolo() {
     };
     const ready = thumbReady(id);
     if (ready) showThumb(ready);
-    else thumbImage(id).then(showThumb);
-    pre.promise.then(showPreview);
+    else {
+      show(sizeSolo(el('div', 'blank')), 'thumb');
+      thumbImage(id).then(showThumb);
+    }
   }
+  // then the sharp one, and the same look in the sets around it
+  if (!big) {
+    const pre = getImage(url, 0).promise;
+    pre
+      .then((img) => settled(alive).then((ok) => ok && img))
+      .then((img) => img && !sharper('preview') && (adjusting ? picture(img, edit, null, fitWidth(), alive, true) : bigPicture(img, id, alive, true)))
+      .then((c) => c && alive() && !sharper('preview') && show(c, 'preview'));
+  }
+  if (!S.flipping && !adjusting) for (const d of [1, 2, -1]) bigAhead(S.view[S.idx + d], S.solo.pos);
 
   // 2. full resolution once you pause here (right away when zoomed in)
   fullTimer = setTimeout(
@@ -2261,12 +2262,11 @@ function renderSolo() {
       if (token !== soloToken) return;
       getImage(fullUrl(id), -1).promise.then((full) => {
         if (token !== soloToken || !full.naturalWidth) return;
-        if (lv) {
-          // at screen size (or every pixel when zoomed in), a slice at a time
-          levelledLater(full, edit, lv, S.solo.zoom ? 0 : fitWidth(), alive).then((c) => c && alive() && show(c, 'full'));
-          return;
+        if (S.solo.zoom && !edit && !lv) {
+          // every pixel, as the camera made it
+          return full.decode().then(() => alive() && show(full, 'full'), () => {});
         }
-        show(edit ? renderEdited(full, edit) : full, 'full');
+        picture(full, edit, lv, S.solo.zoom ? 0 : fitWidth(), alive, true).then((c) => c && alive() && show(c, 'full'));
       });
       // and the same look in the next set, so stepping on is sharp too
       const next = S.view[S.idx + 1];
@@ -3726,7 +3726,7 @@ function bindUi() {
       if (e.key === ' ' || e.key === 'Enter') e.preventDefault();
     }
     if (t && t.tagName === 'BUTTON' && !t.dataset.mouse && (e.key === ' ' || e.key === 'Enter')) return;
-    if (e.repeat && FLIP_KEYS[e.key]) S.flipping = true;
+    if (e.repeat && FLIP_KEYS[e.key]) holdFlip();
     onKey(e);
   });
   // remember which buttons got focus from the mouse (vs. Tab)
@@ -3745,10 +3745,7 @@ function bindUi() {
     if (b) setTimeout(() => b.blur(), 0);
   });
   document.addEventListener('keyup', (e) => {
-    if (S.flipping && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
-      S.flipping = false;
-      if (S.lib && !$('#viewer').hidden) preloadAround(); // resume full prefetch
-    }
+    if (FLIP_KEYS[e.key]) releaseFlip();
   });
 }
 
@@ -3992,6 +3989,21 @@ function closeMenu() {
 }
 
 // Forward and back through the sets: → ↓ j and ← ↑ k (and . ,), all the same.
+// While one is held, only what's on screen is loaded; letting go resumes the
+// rest and sharpens the picture. (The release can be missed, say when another
+// window comes up, so it also counts as let go once the repeats stop.)
+let holdTimer = 0;
+function holdFlip() {
+  S.flipping = true;
+  clearTimeout(holdTimer);
+  holdTimer = setTimeout(releaseFlip, 700);
+}
+function releaseFlip() {
+  clearTimeout(holdTimer);
+  if (!S.flipping) return;
+  S.flipping = false;
+  if (S.lib && !$('#viewer').hidden) scheduleRender();
+}
 const FLIP_KEYS = { ArrowRight: 1, ArrowDown: 1, j: 1, J: 1, '.': 1, ArrowLeft: -1, ArrowUp: -1, k: -1, K: -1, ',': -1 };
 
 function onKey(e) {
