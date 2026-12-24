@@ -53,7 +53,7 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium webkit
       - run: npm run build:cli
-      - run: npm run test:ui
+      - run: node --test test/ui/_trace.js
 
   # the Mac app's engine, on a Mac: every flip within 50 ms
   webkit-mac:
